@@ -32,7 +32,7 @@ def _real_frame(ws: Workspace, cam, i, size):
     return np.zeros((size[1], size[0], 3), np.uint8)
 
 
-def comparison(ws: Workspace, untuned_run, untuned_dir, tuned_run, tuned_dir, labels=('Real: exterior camera', 'Real: wrist camera', 'Sim: untuned', 'Sim: tuned'), su=None, st=None) -> Path:
+def comparison(ws: Workspace, untuned_run, untuned_dir, tuned_run, tuned_dir, labels=('Real · exterior camera', 'Real · wrist camera', 'Sim · untuned asset', 'Sim · tuned asset'), su=None, st=None) -> Path:
     """su / st: already-rendered sim frames (e.g. read back from sim_untuned.mp4 / sim_tuned.mp4); rendered here when None."""
     c = json.loads(ws.path('calib', 'camera.json').read_text()); n = ws.n_frames(); frames = list(range(n))
     W, H = 640, 360
@@ -43,10 +43,58 @@ def comparison(ws: Workspace, untuned_run, untuned_dir, tuned_run, tuned_dir, la
         ext, wri = (_real_frame(ws, cam, i, (W, H)) for cam in (c['cam'], 'wrist'))
         # copies: rendered / decoded frames can be read-only or non-contiguous, which cv2 drawing rejects
         tiles = [np.ascontiguousarray(x[..., :3], dtype=np.uint8).copy() for x in (ext, wri, cv2.resize(np.asarray(su[min(i, len(su) - 1)]), (W, H)), cv2.resize(np.asarray(st[min(i, len(st) - 1)]), (W, H)))]
-        for t, lab in zip(tiles, labels):
-            cv2.rectangle(t, (0, 0), (W, 26), (245, 245, 245), -1); cv2.putText(t, lab, (8, 19), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (20, 20, 20), 1, cv2.LINE_AA)
-        wr.append_data(np.vstack([np.hstack(tiles[:2]), np.hstack(tiles[2:])]))
+        tiles = [_caption(t, lab, accent=(k == 3)) for k, (t, lab) in enumerate(zip(tiles, labels))]
+        G = 8   # dark gutter between tiles, like the UI's 2x2 bench (8 keeps the frame a multiple of 8 for the encoder)
+        row = lambda a, b: np.hstack([a, np.full((H, G, 3), BG, np.uint8), b])
+        wr.append_data(np.vstack([row(*tiles[:2]), np.full((G, 2 * W + G, 3), BG, np.uint8), row(*tiles[2:])]))
     wr.close(); return out
+
+
+BG = (15, 17, 21)   # UI background #0f1115
+_FONT = None
+
+
+def _font(px=15):
+    global _FONT
+    if _FONT is None:
+        from PIL import ImageFont
+        for f in ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf'):
+            try: _FONT = ImageFont.truetype(f, px); break
+            except OSError: pass
+        else: _FONT = ImageFont.load_default()
+    return _FONT
+
+
+def _caption(tile, text, accent=False):
+    """UI-style caption: small rounded tag at the top left (dark, or blue for the tuned asset)."""
+    from PIL import Image, ImageDraw
+    im = Image.fromarray(tile).convert('RGBA'); ov = Image.new('RGBA', im.size, (0, 0, 0, 0)); d = ImageDraw.Draw(ov); f = _font()
+    x0, y0, x1, y1 = d.textbbox((0, 0), text, font=f); w, h = x1 - x0, y1 - y0
+    d.rounded_rectangle((8, 8, 8 + w + 14, 8 + h + 10), 4, fill=(61, 111, 230, 210) if accent else (0, 0, 0, 160))
+    d.text((15 - x0, 13 - y0), text, font=f, fill=(255, 255, 255, 255) if accent else (167, 173, 187, 255))
+    return np.asarray(Image.alpha_composite(im, ov).convert('RGB'))
+
+
+EXPORT_STYLE = 2   # bump when the panel layout changes so old exports are rebuilt
+
+
+def export_panel(ws: Workspace) -> Path:
+    """The UI's 2x2 bench as one video (real exterior, real wrist, sim untuned, sim tuned), rebuilt when any input
+    video is newer than the export. Reuses the rendered sim videos, so it takes about a minute, not a re-render."""
+    a = ws.state().get('artifacts', {}); need = ('sim_untuned', 'sim_tuned')
+    missing = [k for k in need if not (a.get(k) and Path(a[k]).exists())]
+    if missing: raise FileNotFoundError(f'no {", ".join(missing)} video yet: run the render stage first')
+    out = ws.path('renders', 'compare_4up.mp4'); meta = ws.path('renders', 'compare_4up.json')
+    srcs = [Path(a[k]) for k in need]
+    fresh = out.exists() and meta.exists() and json.loads(meta.read_text()).get('style') == EXPORT_STYLE \
+        and all(out.stat().st_mtime >= p.stat().st_mtime for p in srcs)
+    if not fresh:
+        su = list(iio.mimread(srcs[0], memtest=False)); st = list(iio.mimread(srcs[1], memtest=False))
+        best = ws.state().get('best') or {}
+        comparison(ws, None, None, None, None, su=su, st=st)
+        meta.write_text(json.dumps({'style': EXPORT_STYLE, 'tuned': best.get('tuned'), 'untuned': best.get('untuned')}))
+        ws.update(lambda s: s['artifacts'].update(compare=str(out)))
+    return out
 
 
 def all_videos(ws: Workspace, untuned: dict, tuned: dict) -> dict:

@@ -119,6 +119,22 @@ function drawPlayhead(frac) {
   const W = box.clientWidth, x = 44 + (W - 54) * frac; ln.setAttribute('x1', x); ln.setAttribute('x2', x);
 }
 
+// ------------------------------------------------------------ export
+async function exportPanel(eid, btn) {
+  // the server builds the 2x2 MP4 (about a minute the first time, cached after) and sends it as a download
+  btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Exporting…';
+  try {
+    const r = await fetch(`/api/episode/${encodeURIComponent(eid)}/export`);
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const name = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'real_vs_sim_2x2.mp4';
+    const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    btn.textContent = 'Export video';
+  } catch (e) {
+    btn.textContent = 'Export failed'; btn.title = String(e.message || e); setTimeout(() => { btn.textContent = 'Export video'; }, 4000);
+  } finally { delete btn.dataset.busy; btn.disabled = false; }
+}
+
 // ------------------------------------------------------------ probes
 async function loadProbes(eid) {
   let d; try { d = await api(`/api/episode/${encodeURIComponent(eid)}/probes`); } catch { return; }
@@ -155,6 +171,9 @@ async function refresh() {
   const running = s.agent && s.agent.status === 'running';
   $('.run', det).disabled = running; $('.stop', det).disabled = !running; $('.run', det).textContent = running ? 'Running…' : 'Run pipeline';
   $('.stages', det).innerHTML = STAGES.map(k => { const st = (s.stages[k] || {}).status || 'pending'; return `<li class="${esc(st)}" title="${esc(st)}"><i></i>${esc(k)}</li>`; }).join('');
+  const ex = $('.export', det), canExport = !!(s.videos.sim_tuned && s.videos.sim_untuned);
+  if (!ex.dataset.busy) { ex.disabled = !canExport; ex.title = canExport ? 'Download these four videos as one 2×2 MP4' : 'Render the sim videos first'; }
+  ex.onclick = () => exportPanel(eid, ex);
   for (const v of det.querySelectorAll('video')) {
     const url = s.videos[v.dataset.key], fig = v.parentElement;
     if (url && !v.src.endsWith(url)) { v.src = url; fig.querySelector('.none')?.remove(); }

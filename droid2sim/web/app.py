@@ -90,6 +90,18 @@ def timeline(eid: str):
     return out
 
 
+@app.get('/api/episode/{eid}/export')
+def export(eid: str):
+    """Download the UI's 2x2 bench (real exterior, real wrist, sim untuned, sim tuned) as one MP4."""
+    from .. import render
+    ws = Workspace(eid)
+    try:
+        out = render.export_panel(ws)
+    except FileNotFoundError as e:
+        raise HTTPException(409, str(e))
+    return FileResponse(out, media_type='video/mp4', filename=f'{ws.dir.name}_real_vs_sim_2x2.mp4')
+
+
 @app.get('/api/episode/{eid}/probes')
 def probes_(eid: str):
     ws = Workspace(eid); out = {}
