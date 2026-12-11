@@ -8,12 +8,14 @@ from . import config
 from .workspace import Workspace
 
 
-def sbatch(cmd: str, name: str, log: Path, cpus=8, mem='32G', hours=12, gpu=False, env: dict = None) -> str:
+def sbatch(cmd: str, name: str, log: Path, cpus=8, mem='32G', hours=12, gpu=False, env: dict = None, cpu_bound=None) -> str:
+    """cpu_bound: keep the job off the hgx node (the rule there is no CPU-only work). Defaults to `not gpu`; trials ask for
+    a GPU only to render the score, but spend ~1.5 h simulating on CPU, so they pass cpu_bound=True."""
     args = ['sbatch', '--parsable', '-A', config.SLURM_ACCOUNT, '-p', config.SLURM_PARTITION, '-c', str(cpus), f'--mem={mem}',
             '-t', f'{hours}:00:00', '-J', name, '-o', str(log)]
     if gpu:
         args += ['--gres=gpu:1']
-    else:
+    if (not gpu) if cpu_bound is None else cpu_bound:
         args += [f'--exclude={config.SLURM_CPU_EXCLUDE}']
     exports = ' '.join(f'{k}={shlex.quote(str(v))}' for k, v in (env or {}).items())
     args += ['--wrap', f'{exports} {cmd}'.strip()]
