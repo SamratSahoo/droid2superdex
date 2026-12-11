@@ -102,6 +102,18 @@ def export(eid: str):
     return FileResponse(out, media_type='video/mp4', filename=f'{ws.dir.name}_real_vs_sim_2x2.mp4')
 
 
+@app.post('/api/episode/{eid}/export')
+def export_prepare(eid: str):
+    """Build (or reuse) the 2x2 export and say where to download it; the button then follows a plain link."""
+    from .. import render
+    ws = Workspace(eid)
+    try:
+        out = render.export_panel(ws)
+    except FileNotFoundError as e:
+        raise HTTPException(409, str(e))
+    return {'url': f'/api/episode/{eid}/export', 'name': f'{ws.dir.name}_real_vs_sim_2x2.mp4', 'mb': round(out.stat().st_size / 1e6, 1)}
+
+
 @app.get('/api/episode/{eid}/probes')
 def probes_(eid: str):
     ws = Workspace(eid); out = {}

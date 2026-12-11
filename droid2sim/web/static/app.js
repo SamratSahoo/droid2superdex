@@ -121,18 +121,20 @@ function drawPlayhead(frac) {
 
 // ------------------------------------------------------------ export
 async function exportPanel(eid, btn) {
-  // the server builds the 2x2 MP4 (about a minute the first time, cached after) and sends it as a download
+  // 1) the server builds the 2x2 MP4 (15-30 s the first time, cached after); 2) download it through a plain link,
+  // which also stays on screen in case the browser (e.g. an editor's built-in one) blocks automatic downloads
+  const status = btn.parentElement.querySelector('.export-status');
   btn.dataset.busy = '1'; btn.disabled = true; btn.textContent = 'Exporting…';
+  status.className = 'export-status dim'; status.textContent = 'building the 2×2 video, up to ~30 s';
   try {
-    const r = await fetch(`/api/episode/${encodeURIComponent(eid)}/export`);
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-    const name = (r.headers.get('content-disposition') || '').match(/filename="?([^";]+)/)?.[1] || 'real_vs_sim_2x2.mp4';
-    const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
-    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
-    btn.textContent = 'Export video';
+    const r = await fetch(`/api/episode/${encodeURIComponent(eid)}/export`, { method: 'POST' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(r.status === 404 || r.status === 405 ? 'this server predates the export: restart run_ui.sh and reload' : (j.detail || r.statusText));
+    const a = document.createElement('a'); a.href = j.url; a.download = j.name; document.body.appendChild(a); a.click(); a.remove();
+    status.className = 'export-status'; status.innerHTML = `ready (${esc(j.mb)} MB): <a href="${esc(j.url)}" download="${esc(j.name)}">download again</a>`;
   } catch (e) {
-    btn.textContent = 'Export failed'; btn.title = String(e.message || e); setTimeout(() => { btn.textContent = 'Export video'; }, 4000);
-  } finally { delete btn.dataset.busy; btn.disabled = false; }
+    status.className = 'export-status err'; status.textContent = 'export failed: ' + (e.message || e);
+  } finally { btn.textContent = 'Export video'; delete btn.dataset.busy; btn.disabled = false; }
 }
 
 // ------------------------------------------------------------ probes

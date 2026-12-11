@@ -133,6 +133,8 @@ figure .none { position: absolute; inset: 0; display: grid; place-items: center;
 .scrubber { margin-top: 10px; }
 .scrub-ctl { display: flex; align-items: center; gap: 8px; padding: 6px 8px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; color: var(--text-2); font-size: 12px; flex-wrap: wrap; }
 .scrub-ctl .play { min-width: 64px; justify-content: center; }
+.export-status { font-size: 12px; }
+.export-status.err { color: var(--bad); }
 .clock { color: var(--text-2); }
 .legend { margin-left: auto; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; color: var(--text-3); }
 .sw { display: inline-block; width: 14px; height: 2px; border-radius: 1px; margin-left: 8px; }
