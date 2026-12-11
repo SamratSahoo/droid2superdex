@@ -27,6 +27,7 @@
   .hud{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(15,17,21,.85);border:1px solid var(--line-2);border-radius:6px;padding:6px 12px;font:12px var(--mono);color:var(--text-2)}
   .hud b{color:var(--text)}
   .loading{position:absolute;inset:44px 0 0 0;display:grid;place-items:center;color:var(--text-3);font-size:13px;pointer-events:none}
+  .loading .errbox{width:min(900px,calc(100vw - 48px));text-align:left}
 </style>
 <script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
 </head>
@@ -80,13 +81,28 @@ const nodePos = i => { const p = geom.attributes.position; return new THREE.Vect
 function connect() {
   if (ws) ws.close(); script = null;
   if (mesh) { scene.remove(mesh); mesh = null; } if (supportMesh) { scene.remove(supportMesh); supportMesh = null; }
-  loading.style.display = 'grid'; loading.textContent = 'Building the SuperDex scene…';
+  loading.style.display = 'grid'; loading.style.pointerEvents = 'none'; loading.style.zIndex = ''; loading.textContent = 'Building the SuperDex scene…';
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/viewer/${encodeURIComponent(eid)}?which=${which}`);
   ws.binaryType = 'arraybuffer';
   ws.onmessage = ev => {
     if (typeof ev.data === 'string') {
       const m = JSON.parse(ev.data);
-      if (m.type === 'error') { loading.textContent = 'Could not build the scene: ' + m.error; return; }
+      if (m.type === 'error') {   // selectable + copyable (the overlay normally ignores the mouse)
+        const text = 'Could not build the scene: ' + m.error + (m.traceback ? '\n\n' + m.traceback : '');
+        loading.style.pointerEvents = 'auto'; loading.style.zIndex = '20'; loading.innerHTML = '';   // above the controls panel
+        const box = document.createElement('div'); box.className = 'errbox';
+        box.innerHTML = '<div class="errbox-head"><span>Could not build the scene</span><button class="copy" type="button">Copy</button></div><pre></pre>';
+        box.querySelector('pre').textContent = text; loading.appendChild(box);
+        box.querySelector('.copy').onclick = async ev => {
+          const b = ev.currentTarget; let ok = false;
+          try { await navigator.clipboard.writeText(text); ok = true; } catch {
+            const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select();
+            try { ok = document.execCommand('copy'); } catch {} t.remove();
+          }
+          b.textContent = ok ? 'Copied' : 'Copy blocked: select the text'; setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+        };
+        return;
+      }
       if (m.type === 'init') init(m);
       if (m.type === 'corner' && script) script.start(m.node);
       return;

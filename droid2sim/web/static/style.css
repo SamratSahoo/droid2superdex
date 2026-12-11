@@ -207,3 +207,12 @@ details.more summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
     .tag { display: none; }
     .search #q { width: 46vw; }
 }
+
+/* ── copyable errors ── */
+.errbox { margin: 10px 0; padding: 8px 10px; border: 1px solid rgba(240, 82, 82, 0.4); background: var(--bad-soft); border-radius: var(--radius); }
+.errbox-head { display: flex; align-items: center; gap: 8px; color: #ffb4b4; font-weight: 600; }
+.errbox-head .copy, button.copy-err { margin-left: auto; height: 24px; padding: 0 8px; font-size: 12px; }
+button.copy-err { margin-left: 6px; }
+.errbox pre { margin: 6px 0 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--mono); color: var(--text); user-select: text; }
+.stage-errors:empty { display: none; }
+.ev.res.is-err { color: #ffb4b4; border-left-color: var(--bad); max-height: none; }

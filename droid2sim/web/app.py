@@ -194,7 +194,8 @@ async def viewer_ws(ws_: WebSocket, eid: str):
     try:
         sim, meta = await asyncio.to_thread(_tuned_sim, eid, q.get('which', 'tuned'), int(q.get('max_nodes', 1500)))
     except Exception as e:
-        await ws_.send_text(json.dumps({'type': 'error', 'error': str(e)})); await ws_.close(); return
+        import traceback
+        await ws_.send_text(json.dumps({'type': 'error', 'error': f'{type(e).__name__}: {e}', 'traceback': traceback.format_exc()})); await ws_.close(); return
     spec = sim.spec
     await ws_.send_text(json.dumps({'type': 'init', 'kind': sim.kind, 'tris': sim.tris.ravel().tolist(), 'n': int(len(sim.rest)),
                                     'support': spec.get('support'), 'meta': meta, 'dt': sim.dt}))

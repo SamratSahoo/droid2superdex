@@ -1,13 +1,15 @@
-# droid2sim
+# droid2superdex
 
-**droid2sim** turns a single [DROID](https://droid-dataset.github.io) robot episode into a physics asset in
-[SuperDex](https://github.com/facebookresearch/project_superdex). It rebuilds the manipulated object (cloth,
-garment, rigid box or drawer cabinet), replays the recorded robot motion against it in SuperDex, and tunes
-the object's physics until the simulated replay matches the real video. The match is real contact physics
-only: no attachments, guide forces or extra damping, and no penetration on any frame.
+**droid2superdex** turns a single [DROID](https://droid-dataset.github.io) robot episode into a physics asset
+in [SuperDex](https://github.com/facebookresearch/project_superdex). It rebuilds the manipulated object,
+replays the recorded robot motion against it in SuperDex, and tunes the object's physics until the simulated
+replay matches the real video. The match is real contact physics only: no attachments, guide forces or extra
+damping, and no penetration on any frame.
 
 Claude Code runs the pipeline end to end through an MCP server, so one button in the web UI takes an
 episode from raw video to a tuned asset.
+
+The Python package, its CLI and the MCP server are named `droid2sim`.
 
 ## Setup
 
@@ -28,7 +30,7 @@ cd droid2superdex
 
 ### 2. SuperDex
 
-droid2sim drives the `superdex_asset_tuner` binary and imports the `superdex.physics` Python bindings from a
+droid2superdex drives the `superdex_asset_tuner` binary and imports the `superdex.physics` Python bindings from a
 SuperDex checkout. Cloth and garment scenes need shell (cloth) actors in prefabs, a SuperDex change in
 `mochi_prefab.*`, `physics_recorder.cpp`, `bot_scene.cpp` and `archive_utils.cpp`. Build the tuner with it
 (the default path is `build-fp32/py3-none-linux_x86_64/bin/superdex_asset_tuner`).
@@ -37,7 +39,7 @@ SuperDex checkout. Cloth and garment scenes need shell (cloth) actors in prefabs
 
 ```bash
 export D2S_REPO=/path/to/project_superdex        # SuperDex checkout (its .venv provides superdex.physics)
-export D2S_ROOT=/path/to/shared/droid2sim         # episode workspaces and caches (shared disk)
+export D2S_ROOT=/path/to/shared/droid2superdex   # episode workspaces and caches (shared disk)
 export D2S_LOCAL=/scr/$USER/droid2sim             # fast node-local disk for the Python environments
 export HF_TOKEN=...                               # SAM 3 is a gated model
 ```
@@ -191,7 +193,7 @@ The MCP server works in any Claude Code session:
 claude mcp add droid2sim -- "$PWD/envs/python.sh" d2s -m droid2sim.mcp_server
 ```
 
-Then ask, for example, "run the droid2sim pipeline on `<EPISODE>`". The server exposes the stages above as
+Then ask, for example, "run the droid2superdex pipeline on `<EPISODE>`". The server exposes the stages above as
 tools (`fetch_episode`, `segment`, `calibrate`, `save_scene_spec`, `run_trial`, `sweep`, `results`,
 `validate_trial`, `run_probes`, `render_videos`, …) plus job and note tools.
 

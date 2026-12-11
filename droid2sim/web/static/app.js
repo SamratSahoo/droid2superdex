@@ -119,6 +119,24 @@ function drawPlayhead(frac) {
   const W = box.clientWidth, x = 44 + (W - 54) * frac; ln.setAttribute('x1', x); ln.setAttribute('x2', x);
 }
 
+// ------------------------------------------------------------ copyable errors
+function errorBox(title, detail) {
+  return `<div class="errbox"><div class="errbox-head"><span>${esc(title)}</span><button class="copy" type="button">Copy</button></div><pre>${esc(detail)}</pre></div>`;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {   // the async clipboard needs a secure context (localhost is one); fall back to a hidden textarea
+    const t = document.createElement('textarea'); t.value = text; t.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(t); t.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} t.remove(); return ok;
+  }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('.errbox .copy, button.copy-err'); if (!b) return;
+  const text = b.dataset.copy ?? b.closest('.errbox').querySelector('pre').textContent;
+  b.dataset.label ??= b.textContent; const ok = await copyText(text);
+  b.textContent = ok ? 'Copied' : 'Copy blocked: select the text'; setTimeout(() => { b.textContent = b.dataset.label; }, 1600);
+});
+
 // ------------------------------------------------------------ export
 async function exportPanel(eid, btn) {
   // 1) the server builds the 2x2 MP4 (15-30 s the first time, cached after); 2) download it through a plain link,
@@ -133,7 +151,8 @@ async function exportPanel(eid, btn) {
     const a = document.createElement('a'); a.href = j.url; a.download = j.name; document.body.appendChild(a); a.click(); a.remove();
     status.className = 'export-status'; status.innerHTML = `ready (${esc(j.mb)} MB): <a href="${esc(j.url)}" download="${esc(j.name)}">download again</a>`;
   } catch (e) {
-    status.className = 'export-status err'; status.textContent = 'export failed: ' + (e.message || e);
+    const msg = 'export failed: ' + (e.message || e);
+    status.className = 'export-status err'; status.innerHTML = `${esc(msg)} <button class="copy-err" type="button" data-copy="${esc(msg)}">Copy</button>`;
   } finally { btn.textContent = 'Export video'; delete btn.dataset.busy; btn.disabled = false; }
 }
 
@@ -175,6 +194,10 @@ async function refresh() {
   const running = s.agent && s.agent.status === 'running';
   $('.run', det).disabled = running; $('.stop', det).disabled = !running; $('.run', det).textContent = running ? 'Running…' : 'Run pipeline';
   $('.stages', det).innerHTML = STAGES.map(k => { const st = (s.stages[k] || {}).status || 'pending'; return `<li class="${esc(st)}" title="${esc(st)}"><i></i>${esc(k)}</li>`; }).join('');
+  // failed stages: the full message, selectable and copyable. Only re-rendered when it changes, so a selection survives refreshes.
+  const se = $('.stage-errors', det), errs = STAGES.filter(k => (s.stages[k] || {}).status === 'failed')
+    .map(k => errorBox(`${k} failed`, [s.stages[k].error, s.stages[k].info].filter(Boolean).join('\n') || 'no message recorded')).join('');
+  if (se.dataset.html !== errs) { se.innerHTML = errs; se.dataset.html = errs; }
   const ex = $('.export', det), canExport = !!(s.videos.sim_tuned && s.videos.sim_untuned);
   if (!ex.dataset.busy) { ex.disabled = !canExport; ex.title = canExport ? 'Download these four videos as one 2×2 MP4' : 'Render the sim videos first'; }
   ex.onclick = () => exportPanel(eid, ex);
@@ -204,7 +227,9 @@ async function refresh() {
   $('.trials tbody', det).innerHTML = (s.results || []).length ? (s.results || []).map(r => {
     const v = r.validation ? (r.validation.valid ? '<span style="color:var(--ok)">pass</span>' : `<span style="color:var(--bad)">${r.validation.bad_frames.length} bad</span>`) : '';
     const ph = Object.entries(r.phases || {}).map(([k, x]) => `${k} ${x}`).join(', ');
-    return `<tr class="${r.trial === best ? 'best' : ''}"><td class="mono" title="${esc(JSON.stringify(r.values || {}))}">${esc(r.trial)}</td><td class="num">${r.score != null ? fmt(r.score) : esc(r.status)}</td><td>${esc(ph)}</td><td>${v}</td></tr>`;
+    const err = r.status && r.status !== 'ok' ? [`trial ${r.trial}: ${r.status}`, r.error, r.stderr].filter(Boolean).join('\n') : '';
+    const errBtn = err ? `<button class="copy-err" type="button" data-copy="${esc(err)}" title="${esc(err.slice(0, 400))}">Copy error</button>` : '';
+    return `<tr class="${r.trial === best ? 'best' : ''}"><td class="mono" title="${esc(JSON.stringify(r.values || {}))}">${esc(r.trial)}</td><td class="num">${r.score != null ? fmt(r.score) : esc(r.status)}${errBtn}</td><td>${esc(ph)}</td><td>${v}</td></tr>`;
   }).join('') : '<tr><td colspan="4" class="dim">No trials yet.</td></tr>';
   $('.notes', det).innerHTML = (s.notes || []).slice(-30).reverse().map(n => `<li><span class="dim">${esc(new Date(n.t * 1000).toLocaleString())}</span> ${esc(n.text)}</li>`).join('');
   $('.jobs tbody', det).innerHTML = (s.jobs || []).slice(-25).reverse().map(j => `<tr><td class="mono">${esc(j.name)}</td><td>${esc(j.kind)}</td><td>${esc(j.status)}</td><td class="mono">${esc(j.slurm || j.pid || '')}</td></tr>`).join('');
@@ -216,7 +241,12 @@ async function refresh() {
     tsince = Math.max(tsince, e.n + 1); const p = document.createElement('div'); p.className = 'ev';
     if (e.kind === 'text') p.textContent = e.text;
     else if (e.kind === 'tool') { p.className += ' tool'; p.textContent = e.tool + '(' + JSON.stringify(e.input).slice(1, -1).slice(0, 220) + ')'; }
-    else if (e.kind === 'result') { p.className += ' res'; p.textContent = e.text; }
+    else if (e.kind === 'result') {
+      p.className += ' res'; p.textContent = e.text;
+      if (/"error"|Traceback|Error:/.test(e.text || '')) {   // tool errors: show whole and copyable
+        p.className += ' is-err'; p.innerHTML = errorBox('tool error', e.text);
+      }
+    }
     else if (e.kind === 'done') { p.className += ' done'; p.textContent = 'Finished. ' + e.text; }
     feed.appendChild(p); feed.scrollTop = feed.scrollHeight;
   }
