@@ -19,4 +19,4 @@ def build(spec, objdir):
            'mu': {'index': 1, 'path': 'actors.rigid[name=obj].contact.coulombFrictionCoefficient', 'value': mu, 'lo': 0.1, 'hi': 1.5, 'log': False}}
     ov = [{'path': tun[k]['path'], 'value': str(tun[k]['value'])} for k in ('mass', 'mu')]
     return {'prefab': prefab, 'overrides': ov, 'tunables': tun, 'info': {'kind': 'rigid'},
-            'probes': [{'kind': 'BodyPose', 'target': 'obj'}]}
+            'probes': [{'kind': 'BodyPose', 'target': 'obj/obj'}]}   # prefab spawned as 'obj' -> actor 'obj/obj' (what score.object_bodies reads)

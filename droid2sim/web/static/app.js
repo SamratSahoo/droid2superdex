@@ -170,6 +170,8 @@ async function refresh() {
   $('.ep-title', det).textContent = (s.instructions && s.instructions[0]) || 'DROID episode';
   const lab = eid.split('+')[0], date = (eid.split('+')[2] || '').slice(0, 10);
   $('.ep-info', det).textContent = [lab, date, s.n_frames ? `${s.n_frames} frames` : ''].filter(Boolean).join('  ·  ');
+  // what the operator typed while recording; DROID's annotations occasionally belong to another episode
+  $('.ep-task', det).textContent = s.recorded_task ? `Recorded task: ${s.recorded_task}` : '';
   const running = s.agent && s.agent.status === 'running';
   $('.run', det).disabled = running; $('.stop', det).disabled = !running; $('.run', det).textContent = running ? 'Running…' : 'Run pipeline';
   $('.stages', det).innerHTML = STAGES.map(k => { const st = (s.stages[k] || {}).status || 'pending'; return `<li class="${esc(st)}" title="${esc(st)}"><i></i>${esc(k)}</li>`; }).join('');

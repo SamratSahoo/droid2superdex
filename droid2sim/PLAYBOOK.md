@@ -18,7 +18,7 @@ frame.
 - **Report honestly.** Give scores and what still differs. Don't overclaim.
 
 ## Stages
-1. **fetch:** run `fetch_episode`, then `wait_jobs`. Read `renders/sheet_ext1.jpg`, `sheet_ext2.jpg` and
+1. **fetch:** check `describe_episode` first: `recorded_task` (typed by the operator while recording) should agree with the `instructions` (DROID's later annotations, occasionally attached to the wrong episode). If they disagree, trust the frames and the recorded task, and say so in a note. Then run `fetch_episode`, then `wait_jobs`. Read `renders/sheet_ext1.jpg`, `sheet_ext2.jpg` and
    `sheet_wrist.jpg`. Decide:
    - **object class:**
      - `cloth_sheet`: towel, cloth;

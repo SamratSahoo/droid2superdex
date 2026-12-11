@@ -50,7 +50,20 @@ def _list(prefix):
 def describe(eid: str) -> dict:
     pre, items = raw_prefix(eid)
     files = {i['name'][len(pre):]: int(i['size']) for i in items} if pre else {}
-    return {'episode': eid, 'prefix': pre, 'instructions': list(annotations().get(eid, {}).values()), 'files': files}
+    return {'episode': eid, 'prefix': pre, 'instructions': list(annotations().get(eid, {}).values()), 'files': files,
+            'recorded_task': recorded_task(pre, items)}
+
+
+def recorded_task(pre, items):
+    """The task the operator typed when recording (metadata 'current_task'). DROID's language annotations are a
+    separate, later file and are occasionally attached to the wrong episode, so compare the two before a run."""
+    meta = next((i['name'] for i in items if '/metadata_' in i['name'] and i['name'].endswith('.json')), None) if pre else None
+    if not meta: return None
+    try:
+        with urllib.request.urlopen(f'{config.GCS}/gresearch/' + urllib.parse.quote(meta), timeout=60) as r:
+            return json.load(r).get('current_task')
+    except Exception:
+        return None
 
 
 def fetch(eid: str) -> dict:
@@ -68,7 +81,8 @@ def fetch(eid: str) -> dict:
     ep = extract_signals(ws.path('raw', 'trajectory.h5'))
     ws.path('episode.json').write_text(json.dumps(ep))
     ann = annotations().get(eid, {})
-    ws.update(lambda s: s.update(instructions=[str(x).strip() for x in ann.values()], success='/success/' in pre,
+    task = json.loads(ws.path('raw', 'metadata.json').read_text()).get('current_task') if ws.path('raw', 'metadata.json').exists() else None
+    ws.update(lambda s: s.update(instructions=[str(x).strip() for x in ann.values()], recorded_task=task, success='/success/' in pre,
                                  n_frames=len(ep['t']), duration=ep['t'][-1], cams=ws.cams()))
     ws.stage('fetch', 'done', files=sorted(p.name for p in ws.path('raw').iterdir()))
     return ws.state()
