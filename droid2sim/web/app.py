@@ -18,6 +18,16 @@ app = FastAPI(title='droid2sim')
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
 
 
+@app.middleware('http')
+async def no_stale_ui(request, call_next):
+    # Browsers (Firefox, Chrome) cache scripts heuristically when no policy is sent, so a reload after an update could
+    # run old JS against new HTML. no-cache = revalidate every time (cheap: the ETag answers 304 when unchanged).
+    resp = await call_next(request)
+    if request.url.path == '/' or request.url.path.startswith(('/static/', '/viewer/')):
+        resp.headers['Cache-Control'] = 'no-cache'
+    return resp
+
+
 @app.get('/', response_class=HTMLResponse)
 def index():
     return (STATIC / 'index.html').read_text()
