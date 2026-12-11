@@ -123,11 +123,13 @@ function drawPlayhead(frac) {
 async function loadProbes(eid) {
   let d; try { d = await api(`/api/episode/${encodeURIComponent(eid)}/probes`); } catch { return; }
   if (eid !== current) return;
-  const box = $('#detail .probes'); const keys = Object.keys(d);
+  const box = $('#detail .probes'); const keys = Object.keys(d).filter(x => !x.startsWith('_'));
   if (!keys.length) { box.innerHTML = '<p class="dim">No probe results yet. Run probes on a tuned asset (MCP tool run_probes).</p>'; return; }
   const bt = lastState && lastState.best && lastState.best.tuned;
-  const k = (bt && d[bt]) ? bt : (keys.find(x => /tuned|realistic/.test(x) && !/untuned/.test(x)) || keys[0]), p = d[k];
-  const prevKey = keys.find(x => x !== k && !/untuned/.test(x)), prev = prevKey ? Object.fromEntries((d[prevKey].summary || []).map(r => [r.key, r.value])) : {};
+  // the server matches probe files to the best trials by material, so the panel shows what the tuned asset really is
+  const k = d._tuned || ((bt && d[bt]) ? bt : (keys.find(x => /tuned|realistic/.test(x) && !/untuned/.test(x)) || keys[0])), p = d[k];
+  if (!d._tuned && bt) box.dataset.stale = '1'; else delete box.dataset.stale;
+  const prevKey = d._untuned && d._untuned !== k ? d._untuned : null, prev = prevKey ? Object.fromEntries((d[prevKey].summary || []).map(r => [r.key, r.value])) : {};
   const rows = (p.summary || []).map(r => {
     const pv = prev[r.key];
     const vals = [r.lo, r.hi, r.value, pv].filter(v => v != null), lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.2 || 1, a = lo - pad, b = hi + pad;
@@ -139,7 +141,7 @@ async function loadProbes(eid) {
   }).join('');
   const nOk = (p.summary || []).filter(r => r.ok).length;
   const imgs = (p.images || []).map(u => `<figure class="pimg"><img src="${esc(u)}" alt="probe result" loading="lazy"><figcaption>${esc(/hang/.test(u) ? 'Hung by a corner' : /drape/.test(u) ? 'Cusick drape' : 'Probe')}</figcaption></figure>`).join('');
-  box.innerHTML = rows + (imgs ? `<div class="pimgs">${imgs}</div>` : '') + `<p class="probe-note">${esc(k)}: ${nOk} of ${(p.summary || []).length} inside the real-fabric band (shaded)${prevKey ? `; grey dots show ${esc(prevKey)}` : ''}. Ranges are typical values for ${esc(p.kind)} fabrics, not exact targets.</p>`;
+  box.innerHTML = rows + (imgs ? `<div class="pimgs">${imgs}</div>` : '') + `<p class="probe-note">${esc(k)}: ${nOk} of ${(p.summary || []).length} inside the real-fabric band (shaded)${prevKey ? `; grey dots show the untuned material (${esc(prevKey)})` : ''}. Ranges are typical values for ${esc(p.kind)} fabrics, not exact targets.${box.dataset.stale ? ' <b>Not yet probed for the current tuned material; showing the closest saved run.</b>' : ''}</p>`;
 }
 
 // ------------------------------------------------------------ refresh

@@ -96,6 +96,13 @@ def probes_(eid: str):
     for f in sorted(ws.path('probes').glob('*.json')) if ws.path('probes').exists() else []:
         r = json.loads(f.read_text()); out[f.stem] = {k: r.get(k) for k in ('kind', 'summary', 'material', 'seconds', 't')}
         out[f.stem]['images'] = [f'/api/episode/{eid}/file?path=probes/{p.name}' for p in sorted(ws.path('probes').glob(f'{f.stem}_*.png')) if p.stem.split(f.stem + '_')[-1] in ('hang', 'drape')]
+    best = ws.state().get('best') or {}   # which probe file measured the best tuned / untuned trial's actual material
+    from .. import tune
+    for which in ('tuned', 'untuned'):
+        rf = ws.path('runs', str(best.get(which)), 'result.json')
+        if best.get(which) and rf.exists():
+            rz = tune.realism(ws, json.loads(rf.read_text()))
+            if rz: out['_' + which] = rz['probe']
     return out
 
 

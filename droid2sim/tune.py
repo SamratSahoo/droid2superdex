@@ -45,7 +45,7 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
         res = {'trial': trial, 'status': 'error', 'stderr': out.stderr[-2000:]}
         tdir.mkdir(parents=True, exist_ok=True); (tdir / 'result.json').write_text(json.dumps(res, indent=1)); return res
     raw = Path(js['runDir']); raw.rename(tdir)
-    res = {'trial': trial, 'spec': spec_name, 'values': values or {}, 'status': js['status'], 'sim_wall_s': round(time.time() - t0), 'run': str(tdir)}
+    res = {'trial': trial, 'spec': spec_name, 'values': values or {}, 'status': js['status'], 'sim_wall_s': round(time.time() - t0), 'run': str(tdir), 'duration': duration}
     if js['status'] == 'ok' and spec['asset']['type'] != 'none':
         frames = list(range(0, ws.n_frames(), stride))
         if duration: frames = [f for f in frames if ws.episode()['t'][f] + config.REPLAY_OFFSET_S < duration - 0.05]
@@ -65,7 +65,8 @@ def submit_trial(ws: Workspace, spec_name: str, values: dict = None, where='slur
     vals = json.dumps(values or {}).replace("'", '')
     cmd = (f'cd {config.PKG.parent} && {config.PY} -m droid2sim.cli trial --episode {ws.eid} --spec {spec_name} '
            f"--values '{vals}' --trial {trial}" + (f' --duration {duration}' if duration else '') + (' --validate' if validate else '') + (' --keep-rrd' if keep_rrd else ''))
-    return jobs.submit(ws, 'trial', cmd, trial, where=where, cpus=cpus)
+    # GPU node: scoring renders with EGL (CPU-only nodes have no EGL device); full-episode recordings need ~16 GB+ to read
+    return jobs.submit(ws, 'trial', cmd, trial, where=where, cpus=cpus, **({'gpu': True, 'mem': '96G'} if where == 'slurm' else {}))
 
 
 def grid(tunables: dict, axes: dict) -> list:
@@ -89,10 +90,33 @@ def _clip(x, t):
     return float(f'{min(max(x, t["lo"]), t["hi"]):.4g}')
 
 
+def realism(ws: Workspace, r: dict):
+    """Cached realism-probe result for a trial's material, or None if that material has not been probed."""
+    from . import probes
+    simdir = ws.path('sim', f'v_{r.get("spec")}')
+    if not (simdir / 'spec.json').exists(): return None
+    name, p = probes.cached(ws.path('probes'), probes.material_key(simdir, r.get('values')))
+    if not p: return None
+    pen = p.get('penalty', probes.penalty(p['summary']))
+    return {'probe': name, 'penalty': pen, 'in_band': sum(bool(x['ok']) for x in p['summary']), 'n': len(p['summary'])}
+
+
 def results(ws: Workspace, spec_name: str = None) -> list:
+    """Scored trials, best first. Ranking: whole-episode runs before partial ones (a short run skips the hard part);
+    penetration-free (or not yet validated) before invalid; probed before unprobed; then
+    objective = IoU - REALISM_WEIGHT * probe penalty (IoU alone when unprobed)."""
+    from . import probes
     out = []
     for f in sorted(ws.path('runs').glob('*/result.json')):
         r = json.loads(f.read_text())
         if spec_name and r.get('spec') != spec_name: continue
-        r.pop('per_frame', None); out.append(r)
-    return sorted(out, key=lambda r: -r.get('score', -1))
+        pf = r.pop('per_frame', None) or {}
+        r['coverage'] = round((max(map(int, pf)) + 1) / ws.n_frames(), 2) if pf else 0.0   # share of the episode simulated
+        if r.get('score') is not None:
+            r['realism'] = realism(ws, r)
+            r['objective'] = round(r['score'] - probes.REALISM_WEIGHT * r['realism']['penalty'], 4) if r['realism'] else None
+        out.append(r)
+    def rank(r):
+        v = (r.get('validation') or {}).get('valid')
+        return (r['coverage'] < 0.9, v is False, r.get('realism') is None, -(r['objective'] if r.get('objective') is not None else r.get('score') or -1))
+    return sorted(out, key=rank)

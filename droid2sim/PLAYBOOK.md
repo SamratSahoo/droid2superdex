@@ -71,8 +71,13 @@ frame.
    - **If the fold opens on release:** check whether a finger hooks the cloth (overlay around the release).
 8. **tune:** use `sweep` over 2–3 tunables at a time on shortened trials (`duration_s` covering the phase that
    differs). Each round, take the best 1–2 and refine around them (×/÷3 for log parameters).
-   - Rank by score (occlusion-aware IoU) and look at the phases: untouched, each grasp, the gaps between grasps.
-   - Stop when gains are below 0.01 or after about 4 rounds.
+   - **Two objectives.** Climb `objective = IoU - 0.1 × realism penalty`, not IoU alone. The realism penalty is
+     how far the material sits outside the real-fabric bands of the probes (stage 10), summed in band widths; 0
+     means every probe is in band. `results` ranks trials this way: whole-episode runs first, then penetration-free,
+     then probed, then by objective. Probes take minutes, a trial takes an hour, so probe a candidate material
+     (`run_probes` with `values_json`) before replaying it, and skip materials far out of band.
+   - Look at the phases too: untouched, each grasp, the gaps between grasps.
+   - Stop when objective gains are below 0.01 or after about 4 rounds.
 9. **validate:** run the best trial over the whole episode with `validate=true`.
    - If any frame fails, fix the physics, not the check: finer mesh (`res`), contact skin, support z or grip
      effort. Then re-run.
@@ -84,7 +89,11 @@ frame.
       from the slide probe, not from the numbers in the spec.
     - For parameters outside the band, test candidates with `run_probes` (`values_json`), then replay the best
       in-band candidate on the whole episode with `validate=true`.
-    - Prefer the in-band material unless it costs more than about 0.02 IoU. Report both outcomes either way.
+    - The objective already trades the two: one band width outside costs 0.1 IoU. Report the IoU, the penalty and
+      which probes are out of band for the final asset.
+    - If an in-band material fails validation, find out why before rejecting it: a failure on frame 0 means the
+      settle (initial geometry, layer gap, contact skin), not the material. Support friction is a scene value: change
+      it alone (keep the cloth mu) when the slide probe is out of band.
 11. **render:** run `render_videos` with the untuned and tuned trials (both need `sim.rrd`: run them with
     `keep_rrd=true` or `validate=true`).
     - Finish with `add_note`: the final scores, per-phase table, material values, scene changes, validation

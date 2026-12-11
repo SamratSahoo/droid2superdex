@@ -13,7 +13,7 @@ typical ranges for real fabrics of that kind:
 
 All run in superdex.physics (the engine the tuner uses) with the asset's shell material, Z-up gravity.
 """
-import json, math, tempfile, time
+import hashlib, json, math, tempfile, time
 from pathlib import Path
 import numpy as np
 
@@ -27,6 +27,57 @@ REFERENCE = {
 }
 LABELS = {'bending_length_cm': 'Bending length (cm)', 'stretch_pct_1N_5cm': 'Stretch at 1 N per 5 cm (%)', 'hang_sag_pct': 'Sag hung by a corner (%)',
           'drape_coefficient': 'Drape coefficient', 'slide_mu': 'Tilt-to-slide friction'}
+
+
+# Second objective next to IoU: how far the material sits outside the real-fabric bands, in band widths.
+# Positive ranges use log distance (a factor of 2 too stiff counts the same whatever the units); ranges starting at
+# 0 use linear distance. 0 = every probe in band.
+REALISM_WEIGHT = 0.1   # objective = IoU - REALISM_WEIGHT * penalty: one band width outside costs 0.1 IoU
+
+
+def _out_of_band(v, lo, hi):
+    if v is None: return 1.0
+    if lo > 0 and v > 0:
+        return max(math.log(lo / v), math.log(v / hi), 0.0) / math.log(hi / lo)
+    return max(lo - v, v - hi, 0.0) / (hi - lo)
+
+
+def penalty(summary) -> float:
+    return round(sum(_out_of_band(r.get('value'), r['lo'], r['hi']) for r in summary), 3)
+
+
+def material_key(simdir: Path, values: dict = None) -> str:
+    """Identity of what the probes measure: shell material + cloth friction + support friction (+ asset kind)."""
+    spec = json.loads((Path(simdir) / 'spec.json').read_text()); m = _material(spec, values)
+    return _key(m, spec.get('support', {}).get('mu', 1.25), _kind(spec))
+
+
+def _kind(spec):
+    return 'tshirt' if spec['asset']['type'] == 'tshirt' else 'towel'
+
+
+def _key(m, support_mu, kind):
+    d = {k: float(f'{float(m[k]):.6g}') for k in ('mu_m', 'lam', 'bend', 'bend_ratio', 'area_density', 'damping', 'mu')}
+    d['support_mu'] = float(f'{float(support_mu):.6g}'); d['kind'] = kind
+    return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def stored_key(r: dict):
+    """Key of a saved probe result (older files lack it: support mu is recovered from the slide test's pair mu)."""
+    if r.get('key'): return r['key']
+    m = r.get('material'); sl = r.get('slide') or {}
+    if not m or not sl.get('pair_mu_set'): return None
+    return _key(m, sl['pair_mu_set'] ** 2 / m['mu'], r.get('kind', 'towel'))
+
+
+def cached(probe_dir: Path, key: str):
+    """(name, result) of the newest saved probe run for this material key, or (None, None)."""
+    best = (None, None)
+    for f in sorted(Path(probe_dir).glob('*.json'), key=lambda f: f.stat().st_mtime) if Path(probe_dir).exists() else []:
+        try: r = json.loads(f.read_text())
+        except Exception: continue
+        if stored_key(r) == key and r.get('summary'): best = (f.stem, r)
+    return best
 
 
 def _sdp():
@@ -208,7 +259,8 @@ def slide(m, mu_support, dt=0.002, max_deg=70.0, ramp_s=6.0):
 
 def run_all(simdir: Path, values: dict = None, kind: str = None, which=('cantilever', 'stretch', 'drape', 'slide', 'hang')) -> dict:
     simdir = Path(simdir); spec = json.loads((simdir / 'spec.json').read_text()); m = _material(spec, values)
-    kind = kind or ('tshirt' if spec['asset']['type'] == 'tshirt' else 'towel'); out = {'kind': kind, 'material': m, 't': time.time()}
+    kind = kind or _kind(spec); sup_mu = spec.get('support', {}).get('mu', 1.25)
+    out = {'kind': kind, 'material': m, 'support_mu': sup_mu, 'key': _key(m, sup_mu, kind), 't': time.time()}
     t0 = time.time()
     if 'cantilever' in which: out['cantilever'] = cantilever(m)
     if 'stretch' in which: out['stretch'] = stretch(m)
@@ -223,6 +275,7 @@ def run_all(simdir: Path, values: dict = None, kind: str = None, which=('cantile
     ref = REFERENCE[kind]
     out['summary'] = [{'key': k, 'label': LABELS[k], 'value': flat.get(k), 'lo': ref[k][0], 'hi': ref[k][1],
                        'ok': (flat.get(k) is not None and ref[k][0] <= flat[k] <= ref[k][1])} for k in LABELS if k in ref]
+    out['penalty'] = penalty(out['summary'])
     return out
 
 
