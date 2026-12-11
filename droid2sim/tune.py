@@ -62,6 +62,9 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
 
 def submit_trial(ws: Workspace, spec_name: str, values: dict = None, where='slurm', duration=None, validate=False, keep_rrd=False, cpus=8) -> dict:
     trial = f'{spec_name}__' + '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))[:120]
+    for rec in reversed(ws.state().get('jobs', [])):   # same trial already queued or running: reuse it (two runs would race on runs/<trial>)
+        if rec.get('name') == trial and jobs.status(rec) in ('pending', 'running', 'configuring'):
+            return dict(rec, note='already running; not resubmitted')
     vals = json.dumps(values or {}).replace("'", '')
     cmd = (f'cd {config.PKG.parent} && {config.PY} -m droid2sim.cli trial --episode {ws.eid} --spec {spec_name} '
            f"--values '{vals}' --trial {trial}" + (f' --duration {duration}' if duration else '') + (' --validate' if validate else '') + (' --keep-rrd' if keep_rrd else ''))
