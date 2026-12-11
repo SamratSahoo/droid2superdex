@@ -37,10 +37,14 @@ frame.
    - **Height (z):** a pinched object rests below the lowest fingertip at its grasp. So the support top is
      roughly the lowest fingertip z minus the object's thickness (a few mm for cloth). Check this against the
      table mask.
-   - **Round tables:** use `fit_round_table` at that z.
+   - **Round tables:** use `fit_round_table` at that z, and keep the fitted radius. Do not widen the table to get
+     the object off the rim: if the real gripper pinches an edge that overhangs the rim, the sim must too (on a
+     widened table the fingertips close above flat cloth and miss it). Round supports are built with a fine (2 mm)
+     SDF; a coarse one rounds the edge by about a centimetre and shows up as "nodes below support" at the rim.
    - **Big rectangular tables:** use a `box` support of about 1.2 × 1.6 m centred under the object.
-   - **Friction:** use μ about 1.25 (the engine pairs friction as √(μa·μb), so this gives ≈1 against cloth
-     at μ 0.8).
+   - **Friction:** start at μ about 1.25, then set it from the slide probe (stage 10): real cloth on a table slides
+     at about 0.3-0.7, which in this contact model needs a support μ near 0.05 with cloth μ 0.8. Change the
+     support μ alone; keep the cloth μ.
 5. **placement:** run `footprint` at the support z to get the object's extent and pose.
    - For cloth the grasp anchors must lie ON the object's edge as the real fingers do. Check
      `renders/sheet_wrist.jpg`.

@@ -54,6 +54,9 @@ def tet_box(lo, hi, h):
     return {'element_size': 4, 'coordinates': np.round(P, 6).ravel().tolist(), 'connectivity': np.asarray(tets).ravel().tolist()}
 
 
+SDF_VOXEL = 0.002   # [m] grid SDF voxel for round supports
+
+
 def tet_cylinder(r, h, n=64):
     ang = np.linspace(0, 2 * np.pi, n, endpoint=False); ring = np.c_[r * np.cos(ang), r * np.sin(ang)]
     P = np.r_[[[0, 0, 0], [0, 0, -h]], np.c_[ring, np.zeros(n)], np.c_[ring, np.full(n, -h)]]; tets = []
@@ -77,7 +80,7 @@ def support(spec, out: Path):
     if s['type'] == 'none':
         return {'actors': {}, 'scene': {'description': 'no support', 'gravity': [0, 0, -9.81]}}
     if s['type'] == 'round':
-        json.dump(tet_cylinder(s['radius'], 0.04), open(out / 'support/table.mochi.json', 'w'))
+        json.dump(tet_cylinder(s['radius'], 0.04, n=128), open(out / 'support/table.mochi.json', 'w'))
         m = trimesh.creation.cylinder(radius=s['radius'], height=0.04, sections=64); m.apply_translation([0, 0, -0.02])
     else:
         sx, sy = s.get('size', [1.2, 1.6])
@@ -87,7 +90,10 @@ def support(spec, out: Path):
     return {'actors': {'rigid': [{'name': 'table', 'isStatic': True, 'colliderType': 'Sdf' if s['type'] == 'round' else 'Box', 'density': 700,
                                   'shape': './support/table.mochi.json', 'renderModel': './support/table.glb',
                                   'translation': list(s.get('center', [0.7, 0.0])) + [s['z']],
-                                  'contact': {'coulombFrictionCoefficient': s.get('mu', 1.25)}}]},
+                                  'contact': {'coulombFrictionCoefficient': s.get('mu', 1.25)},
+                                  # explicit fine SDF grid: the default (0.25 x mean tet edge, ~6 cm for this long thin mesh) rounds the
+                                  # table edge off by about a centimetre, so cloth draped over the rim sank into the measured table
+                                  **({'sdf': {'resolutionMode': 'Explicit', 'resolutionDelta': [SDF_VOXEL] * 3}} if s['type'] == 'round' else {})}]},
             'scene': {'description': f'{s["type"]} support surface, DROID robot base frame', 'gravity': [0, 0, -9.81]}}
 
 
