@@ -1,4 +1,4 @@
-/* droid2sim UI. Dark tool theme matching the depthbasedRL vis UI; every colour is a token here. */
+/* droid2superdex UI. Dark tool theme matching the depthbasedRL vis UI; every colour is a token here. */
 :root {
     --bg: #0f1115;
     --panel: #161920;
@@ -245,3 +245,12 @@ button.copy-err { margin-left: 6px; }
 .card-wrap .del { position: absolute; top: 6px; right: 6px; height: 22px; padding: 0 7px; font-size: 11px; opacity: 0; color: var(--text-2); background: var(--panel-3); }
 .card-wrap:hover .del, .card-wrap .del:focus-visible { opacity: 1; }
 .card-wrap .del:hover { color: #fff; background: var(--bad); border-color: var(--bad); }
+
+/* ── search preview ── */
+.pick.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.preview .head { margin-bottom: 10px; }
+.pv-strips { display: flex; flex-direction: column; gap: 10px; }
+.pv-strips figure.pv { aspect-ratio: auto; }
+.pv-strips figure.pv a { display: block; }
+.pv-strips img { display: block; width: 100%; height: auto; }
+.pv-strips figcaption { position: static; display: block; background: none; padding: 6px 8px; }

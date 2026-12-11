@@ -26,10 +26,10 @@ def shirt_nodes(a):
 
 
 def build(spec, objdir):
-    a = spec['asset']; m = material(spec, dict(__import__('droid2sim.assets.common', fromlist=['x']).SHELL_DEFAULTS, area_density=0.15))
+    a = spec['asset']; m = material(spec, dict(__import__('droid2superdex.assets.common', fromlist=['x']).SHELL_DEFAULTS, area_density=0.15))
     nodes, tris, info = shirt_nodes(a)
     json.dump(mesh_json(nodes, tris), open(objdir / 'obj.mochi.json', 'w'))
-    prefab = shell_prefab('obj', './obj.mochi.json', m, 'Two-layer t-shirt shell (droid2sim): front/back sewn at the seams.')
+    prefab = shell_prefab('obj', './obj.mochi.json', m, 'Two-layer t-shirt shell (droid2superdex): front/back sewn at the seams.')
     ov, tun = shell_overrides(m)
     return {'prefab': prefab, 'overrides': ov, 'tunables': tun,
             'info': {'nodes': int(info['n_nodes']), 'tris': int(info['n_tris']), 'seam_nodes': int(info['n_seam']), 'kind': 'shell'}}

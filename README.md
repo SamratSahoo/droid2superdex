@@ -9,7 +9,7 @@ damping, and no penetration on any frame.
 Claude Code runs the pipeline end to end through an MCP server, so one button in the web UI takes an
 episode from raw video to a tuned asset.
 
-The Python package, its CLI and the MCP server are named `droid2sim`.
+The Python package, its CLI and the MCP server are named `droid2superdex`.
 
 ## Setup
 
@@ -54,7 +54,7 @@ export HF_TOKEN=...                               # SAM 3 is a gated model
 ### 4. Python environments
 
 ```bash
-envs/python.sh d2s -c "import droid2sim"   # analysis, web and MCP environment
+envs/python.sh d2s -c "import droid2superdex"   # analysis, web and MCP environment
 envs/python.sh sam -c "import torch"       # SAM 3 environment
 ```
 
@@ -74,11 +74,11 @@ Editors with port forwarding (Cursor, VS Code) pick the port up automatically. O
 
 Search for an episode in the UI, open it and press **Run pipeline** (or tick several and press **Run
 selected**). The UI starts a headless Claude Code session that follows
-[`droid2sim/PLAYBOOK.md`](droid2sim/PLAYBOOK.md) and calls the stages below as MCP tools. The same stages are
+[`droid2superdex/PLAYBOOK.md`](droid2superdex/PLAYBOOK.md) and calls the stages below as MCP tools. The same stages are
 CLI subcommands:
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli <subcommand> ...
+envs/python.sh d2s -m droid2superdex.cli <subcommand> ...
 ```
 
 Each episode's state (stages, notes, jobs, best trials) is in `$D2S_ROOT/episodes/<episode>/state.json`.
@@ -86,9 +86,9 @@ Each episode's state (stages, notes, jobs, best trials) is in `$D2S_ROOT/episode
 ### 1. Find and fetch
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli search "fold the towel" --exclude unfold
-envs/python.sh d2s -m droid2sim.cli describe <EPISODE>
-envs/python.sh d2s -m droid2sim.cli fetch <EPISODE>
+envs/python.sh d2s -m droid2superdex.cli search "fold the towel" --exclude unfold
+envs/python.sh d2s -m droid2superdex.cli describe <EPISODE>
+envs/python.sh d2s -m droid2superdex.cli fetch <EPISODE>
 ```
 
 `fetch` downloads the trajectory, metadata and the three camera MP4s from DROID's public bucket, extracts
@@ -98,7 +98,7 @@ instructions: DROID's language annotations are occasionally attached to the wron
 ### 2. Segment
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli segment <EPISODE> --object "yellow towel"
+envs/python.sh d2s -m droid2superdex.cli segment <EPISODE> --object "yellow towel"
 ```
 
 SAM 3 masks for the object (text prompt and video tracking), the robot and the table, per camera. Runs as a
@@ -107,8 +107,8 @@ GPU job.
 ### 3. Calibrate
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli botrun <EPISODE>
-envs/python.sh d2s -m droid2sim.cli calibrate <EPISODE> --refine
+envs/python.sh d2s -m droid2superdex.cli botrun <EPISODE>
+envs/python.sh d2s -m droid2superdex.cli calibrate <EPISODE> --refine
 ```
 
 `botrun` replays the robot alone. `calibrate` picks the exterior camera whose DROID extrinsics best match the
@@ -118,9 +118,9 @@ position and lowest fingertip at each gripper close.
 ### 4. Build the scene
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli footprint <EPISODE> --z -0.07
-envs/python.sh d2s -m droid2sim.cli spec <EPISODE> --file spec.json
-envs/python.sh d2s -m droid2sim.cli build <EPISODE> --spec <NAME>
+envs/python.sh d2s -m droid2superdex.cli footprint <EPISODE> --z -0.07
+envs/python.sh d2s -m droid2superdex.cli spec <EPISODE> --file spec.json
+envs/python.sh d2s -m droid2superdex.cli build <EPISODE> --spec <NAME>
 ```
 
 A scene spec names the asset type (`cloth_sheet`, `tshirt`, `rigid_box`, `drawer_cabinet`), its geometry and
@@ -131,9 +131,9 @@ SuperDex files into `sim/v_<NAME>/`: `.mochi_prefab`, `droid.superdex_scene`, `r
 ### 5. Tune
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli submit <EPISODE> --spec <NAME> --values '{"bend": 1.5e-6}' --validate --keep-rrd
-envs/python.sh d2s -m droid2sim.cli sweep <EPISODE> --spec <NAME> --axes '{"bend": [1e-6, 3e-6, 1e-5]}'
-envs/python.sh d2s -m droid2sim.cli results <EPISODE>
+envs/python.sh d2s -m droid2superdex.cli submit <EPISODE> --spec <NAME> --values '{"bend": 1.5e-6}' --validate --keep-rrd
+envs/python.sh d2s -m droid2superdex.cli sweep <EPISODE> --spec <NAME> --axes '{"bend": [1e-6, 3e-6, 1e-5]}'
+envs/python.sh d2s -m droid2superdex.cli results <EPISODE>
 ```
 
 Each trial is one `superdex_asset_tuner run` of the scene with some override values, scored afterwards.
@@ -142,8 +142,8 @@ Each trial is one `superdex_asset_tuner run` of the scene with some override val
 ### 6. Validate and probe
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli validate <EPISODE> --trial <TRIAL>
-envs/python.sh d2s -m droid2sim.cli probe <EPISODE> --trial <TRIAL>
+envs/python.sh d2s -m droid2superdex.cli validate <EPISODE> --trial <TRIAL>
+envs/python.sh d2s -m droid2superdex.cli probe <EPISODE> --trial <TRIAL>
 ```
 
 `validate` checks every frame for penetration. `probe` runs textile bench tests on the trial's material (see
@@ -152,7 +152,7 @@ envs/python.sh d2s -m droid2sim.cli probe <EPISODE> --trial <TRIAL>
 ### 7. Render
 
 ```bash
-envs/python.sh d2s -m droid2sim.cli render <EPISODE> --untuned <TRIAL> --tuned <TRIAL>
+envs/python.sh d2s -m droid2superdex.cli render <EPISODE> --untuned <TRIAL> --tuned <TRIAL>
 ```
 
 Writes the real exterior, real wrist, untuned sim and tuned sim videos and a 2×2 comparison. The UI plays
@@ -190,7 +190,7 @@ the cloth, and no cloth below the support surface.
 The MCP server works in any Claude Code session:
 
 ```bash
-claude mcp add droid2sim -- "$PWD/envs/python.sh" d2s -m droid2sim.mcp_server
+claude mcp add droid2superdex -- "$PWD/envs/python.sh" d2s -m droid2superdex.mcp_server
 ```
 
 Then ask, for example, "run the droid2superdex pipeline on `<EPISODE>`". The server exposes the stages above as
@@ -203,26 +203,19 @@ tools (`fetch_episode`, `segment`, `calibrate`, `save_scene_spec`, `run_trial`, 
 surface. Drag to pull it on a spring, Shift-click to poke it, or use **Lift a corner**, **Gust of air** and
 **Hang by corner**. Large cloth meshes use a coarser copy (about 1,500 nodes) to run near real time.
 
-## Episodes
-
-| Episode | Task | Asset | IoU (untuned → tuned) | Probes in range | Valid frames |
-|---|---|---|---|---|---|
-| `AUTOLab+44bb9c36+2023-11-26-15h-53m-17s` | Fold the towel in half | `cloth_sheet` | 0.605 → 0.726 | 5 / 5 | 267 / 267 |
-| `REAL+4f8ca688+2023-07-11-14h-32m-01s` | Fold the black shirt in half | `tshirt` | 0.601 → 0.802 | 2 / 5 (in progress) | 256 / 256 |
-
 ## Repository layout
 
 | Path | Contents |
 |---|---|
-| `droid2sim/catalog.py` | DROID search, download, signals, frames |
-| `droid2sim/sam_worker.py` | SAM 3 segmentation |
-| `droid2sim/calibrate.py` | camera choice and refinement, grasp anchors, footprints, table fits |
-| `droid2sim/scene.py`, `droid2sim/assets/` | SuperDex scene and prefab generation, tunables |
-| `droid2sim/tune.py`, `droid2sim/jobs.py` | trials, sweeps, Slurm and local jobs |
-| `droid2sim/score.py`, `droid2sim/penetration.py`, `droid2sim/probes.py` | IoU, validity, realism probes |
-| `droid2sim/render.py` | videos, 2×2 export, overlays |
-| `droid2sim/mcp_server.py`, `droid2sim/agent.py`, `droid2sim/PLAYBOOK.md` | Claude Code integration |
-| `droid2sim/web/`, `droid2sim/viewer/` | web UI and interactive simulation |
+| `droid2superdex/catalog.py` | DROID search, download, signals, frames |
+| `droid2superdex/sam_worker.py` | SAM 3 segmentation |
+| `droid2superdex/calibrate.py` | camera choice and refinement, grasp anchors, footprints, table fits |
+| `droid2superdex/scene.py`, `droid2superdex/assets/` | SuperDex scene and prefab generation, tunables |
+| `droid2superdex/tune.py`, `droid2superdex/jobs.py` | trials, sweeps, Slurm and local jobs |
+| `droid2superdex/score.py`, `droid2superdex/penetration.py`, `droid2superdex/probes.py` | IoU, validity, realism probes |
+| `droid2superdex/render.py` | videos, 2×2 export, overlays |
+| `droid2superdex/mcp_server.py`, `droid2superdex/agent.py`, `droid2superdex/PLAYBOOK.md` | Claude Code integration |
+| `droid2superdex/web/`, `droid2superdex/viewer/` | web UI and interactive simulation |
 | `envs/` | environment builder, requirements, Slurm UI launcher |
 
 ## Limits

@@ -3,3 +3,4 @@ __pycache__/
 .venv/
 *.rrd
 *.mp4
+droid2sim

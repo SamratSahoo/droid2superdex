@@ -46,7 +46,7 @@ class InteractiveSim:
 
     # ------------------------------------------------------------------ scene
     def build(self):
-        self.scene = sdp.create_scene('droid2sim viewer')
+        self.scene = sdp.create_scene('droid2superdex viewer')
         self.scene.set_gravity([0.0, 0.0, -9.81])   # Mochi defaults to Y-up; DROID / SuperDex scenes here are Z-up
         sp = self.scene.get_solver_params(); sp.non_linear_solver.max_iter = 2
         # interactive budget: cap the Krylov solve and the Newton step's wall time (accuracy traded for real time)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Start the droid2sim web UI on this machine (foreground). Editors with remote port forwarding (Cursor, VS Code)
+# Start the droid2superdex web UI on this machine (foreground). Editors with remote port forwarding (Cursor, VS Code)
 # pick the port up automatically; otherwise open http://localhost:PORT through any tunnel.
 #
 # usage:  ./run_ui.sh [PORT]          (default 8765; the next free port is used if it's taken)
@@ -16,5 +16,5 @@ while (echo > /dev/tcp/127.0.0.1/$PORT) 2>/dev/null; do
 done
 [ -z "$HF_TOKEN" ] && echo "warning: HF_TOKEN is not set; SAM 3 segmentation jobs will fail to download the model."
 export D2S_ROOT=${D2S_ROOT:-/iliad/u/$USER/droid2sim}
-echo "droid2sim UI -> http://localhost:$PORT   (host $(hostname -s); Ctrl-C to stop)"
-exec "$HERE/envs/python.sh" d2s -m droid2sim.web.app --host 127.0.0.1 --port "$PORT"
+echo "droid2superdex UI -> http://localhost:$PORT   (host $(hostname -s); Ctrl-C to stop)"
+exec "$HERE/envs/python.sh" d2s -m droid2superdex.web.app --host 127.0.0.1 --port "$PORT"

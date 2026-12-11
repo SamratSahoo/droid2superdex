@@ -1,5 +1,5 @@
 #!/bin/bash
-# Node-local Python for droid2sim: builds /scr/$USER/droid2sim/<env> with uv on first use (NFS imports can take minutes),
+# Node-local Python for droid2superdex: builds /scr/$USER/droid2sim/<env> with uv on first use (NFS imports can take minutes),
 # then execs python. usage: python.sh d2s|sam [args...]
 set -e
 ENV=${1:-d2s}; shift || true

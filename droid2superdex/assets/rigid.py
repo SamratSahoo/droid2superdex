@@ -11,7 +11,7 @@ def build(spec, objdir):
     json.dump(tet_box([-sx / 2, -sy / 2, 0], [sx / 2, sy / 2, sz], max(min(sx, sy, sz) / 2, 0.01)), open(objdir / 'obj.mochi.json', 'w'))
     m = trimesh.creation.box(extents=[sx, sy, sz]); m.apply_translation([0, 0, sz / 2]); save_glb(m, objdir / 'obj.glb', a.get('rgb', (0.7, 0.4, 0.2)))
     I = [mass * (sy * sy + sz * sz) / 12, 0, 0, mass * (sx * sx + sz * sz) / 12, 0, mass * (sx * sx + sy * sy) / 12]
-    prefab = {'_comment': f'Rigid box {a["size"]} m, {mass} kg (droid2sim).',
+    prefab = {'_comment': f'Rigid box {a["size"]} m, {mass} kg (droid2superdex).',
               'actors': {'rigid': [{'name': 'obj', 'shape': './obj.mochi.json', 'renderModel': './obj.glb', 'colliderType': 'Box',
                                     'mass': mass, 'centerOfMass': [0, 0, sz / 2], 'momentOfInertia': I,
                                     'contact': {'coulombFrictionCoefficient': mu}}]}}

@@ -1,19 +1,19 @@
-"""MCP server exposing the droid2sim pipeline to Claude Code.
+"""MCP server exposing the droid2superdex pipeline to Claude Code.
 
 Quick queries run in-process; long stages (download, SAM 3, robot replay, calibration, tuner trials, renders,
 validation) run as tracked jobs (Slurm or local) so tool calls return immediately; `wait_jobs` blocks up to
 `timeout_min` and can be called repeatedly.
 
-Run: envs/python.sh d2s -m droid2sim.mcp_server      (stdio transport; see droid2sim/agent.py for the config)
+Run: envs/python.sh d2s -m droid2superdex.mcp_server      (stdio transport; see droid2superdex/agent.py for the config)
 """
 import json, time
 from mcp.server.mcpserver import MCPServer
 from . import config, catalog, jobs, tune
 from .workspace import Workspace, list_workspaces
 
-mcp = MCPServer('droid2sim', instructions=(
+mcp = MCPServer('droid2superdex', instructions=(
     'Tools for turning a DROID robot episode into a tuned SuperDex asset. Work per episode id (DROID annotation key, '
-    'e.g. "REAL+4f8ca688+2023-07-11-14h-32m-01s"). Follow the playbook (droid2sim/PLAYBOOK.md). Long stages return job '
+    'e.g. "REAL+4f8ca688+2023-07-11-14h-32m-01s"). Follow the playbook (droid2superdex/PLAYBOOK.md). Long stages return job '
     'records; call wait_jobs. Images (contact sheets, overlays) are files you can open with the Read tool.'))
 
 
@@ -31,7 +31,7 @@ def tool(f):
 
 
 def _cli(ws: Workspace, args: str, name: str, where='local', **kw):
-    cmd = f'cd {config.PKG.parent} && {config.PY} -m droid2sim.cli {args}'
+    cmd = f'cd {config.PKG.parent} && {config.PY} -m droid2superdex.cli {args}'
     return jobs.submit(ws, name.split('_')[0], cmd, name, where=where, **kw)
 
 
@@ -84,7 +84,7 @@ def fetch_episode(episode: str) -> dict:
 def segment(episode: str, object_prompt: str, table_prompt: str = 'table', cams: str = 'ext1,ext2,wrist', where: str = 'slurm') -> dict:
     """SAM 3 masks (object / robot / table) for the cameras (GPU job). object_prompt e.g. 'yellow towel', 'black t-shirt'."""
     ws = Workspace(episode)
-    cmd = (f'cd {config.PKG.parent} && HF_HOME={config.HF_HOME} {config.SAM_PY} -m droid2sim.sam_worker {ws.dir} '
+    cmd = (f'cd {config.PKG.parent} && HF_HOME={config.HF_HOME} {config.SAM_PY} -m droid2superdex.sam_worker {ws.dir} '
            f'--object "{object_prompt}" --table "{table_prompt}" --cams {cams}')
     ws.update(lambda s: s.update(object_prompt=object_prompt, table_prompt=table_prompt)); ws.stage('segment', 'running')
     return jobs.submit(ws, 'segment', cmd, 'segment', where=where, gpu=(where == 'slurm'), cpus=8, mem='48G', hours=4)
@@ -122,7 +122,7 @@ def fit_round_table(episode: str, z: float) -> dict:
 # ---------------------------------------------------------------- scenes and trials
 @tool
 def save_scene_spec(episode: str, spec_json: str) -> dict:
-    """Save a scene spec (JSON string; see droid2sim/scene.py docstring) and build it. Returns tunables and mesh info."""
+    """Save a scene spec (JSON string; see droid2superdex/scene.py docstring) and build it. Returns tunables and mesh info."""
     from . import scene
     ws = Workspace(episode); spec = json.loads(spec_json); tune.save_spec(ws, spec); out = scene.build(ws, spec)
     return {'scene': str(out), 'tunables': json.loads((out / 'tunables.json').read_text()), 'info': json.loads((out / 'obj/info.json').read_text())}

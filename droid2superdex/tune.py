@@ -66,7 +66,7 @@ def submit_trial(ws: Workspace, spec_name: str, values: dict = None, where='slur
         if rec.get('name') == trial and jobs.status(rec) in ('pending', 'running', 'configuring'):
             return dict(rec, note='already running; not resubmitted')
     vals = json.dumps(values or {}).replace("'", '')
-    cmd = (f'cd {config.PKG.parent} && {config.PY} -m droid2sim.cli trial --episode {ws.eid} --spec {spec_name} '
+    cmd = (f'cd {config.PKG.parent} && {config.PY} -m droid2superdex.cli trial --episode {ws.eid} --spec {spec_name} '
            f"--values '{vals}' --trial {trial}" + (f' --duration {duration}' if duration else '') + (' --validate' if validate else '') + (' --keep-rrd' if keep_rrd else ''))
     # GPU node: scoring renders with EGL (CPU-only nodes have no EGL device); full-episode recordings need ~16 GB+ to read
     return jobs.submit(ws, 'trial', cmd, trial, where=where, cpus=cpus, **({'gpu': True, 'mem': '96G', 'cpu_bound': True} if where == 'slurm' else {}))

@@ -5,7 +5,7 @@ Writes binary PNG masks into <episode>/masks/: <kind>_<cam>_<NNNN>.png (NNNN = 1
   robot  : the robot arm + gripper (text prompt 'robot', video tracking)
   table  : support surface (per-frame image detection) on a few frames
 
-usage: python -m droid2sim.sam_worker EPISODE_DIR --object "black t-shirt" [--cams ext2,wrist] [--table "white round table"]
+usage: python -m droid2superdex.sam_worker EPISODE_DIR --object "black t-shirt" [--cams ext2,wrist] [--table "white round table"]
 """
 import argparse, json, time
 from pathlib import Path

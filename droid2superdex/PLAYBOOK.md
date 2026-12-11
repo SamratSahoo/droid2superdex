@@ -1,6 +1,6 @@
-# droid2sim playbook: one DROID episode → a tuned SuperDex asset
+# droid2superdex playbook: one DROID episode → a tuned SuperDex asset
 
-You are running the pipeline for ONE episode (id given in the prompt) through the `droid2sim` MCP tools.
+You are running the pipeline for ONE episode (id given in the prompt) through the `droid2superdex` MCP tools.
 Work autonomously to the end. Record every decision with `add_note`, and mark stages with `set_stage`.
 Look at the images the tools produce (contact sheets, overlays) with the Read tool. Don't guess what's in a
 frame.

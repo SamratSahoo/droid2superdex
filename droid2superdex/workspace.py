@@ -19,9 +19,13 @@ STAGES = ['fetch', 'frames', 'segment', 'calibrate', 'build', 'baseline', 'tune'
 
 
 class Workspace:
-    def __init__(self, eid: str):
+    def __init__(self, eid: str, create: bool = True):
+        """create=False opens an existing workspace only (raises FileNotFoundError): use it on read paths, so
+        looking at a deleted episode cannot bring it back."""
         self.eid = eid
         self.dir = config.episode_dir(eid)
+        if not create and not (self.dir / 'state.json').exists():
+            raise FileNotFoundError(f'no workspace for {eid}')
         for d in ('raw', 'frames', 'masks', 'calib', 'sim', 'runs', 'renders', 'params', 'logs'):
             (self.dir / d).mkdir(parents=True, exist_ok=True)
         self.state_path = self.dir / 'state.json'

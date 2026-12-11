@@ -21,6 +21,6 @@ def build(spec, objdir):
     a = spec['asset']; m = material(spec)
     P, T = sheet_mesh(a['length'], a['width'], a.get('res', 0.006))
     json.dump(mesh_json(P, T), open(objdir / 'obj.mochi.json', 'w'))
-    prefab = shell_prefab('obj', './obj.mochi.json', m, f'Cloth sheet {a["length"]} x {a["width"]} m shell (droid2sim).')
+    prefab = shell_prefab('obj', './obj.mochi.json', m, f'Cloth sheet {a["length"]} x {a["width"]} m shell (droid2superdex).')
     ov, tun = shell_overrides(m)
     return {'prefab': prefab, 'overrides': ov, 'tunables': tun, 'info': {'nodes': len(P), 'tris': len(T), 'kind': 'shell'}}

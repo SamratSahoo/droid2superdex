@@ -1,4 +1,4 @@
-// droid2sim UI
+// droid2superdex UI
 {
 const $ = (s, r = document) => r.querySelector(s);
 const api = (p, o) => fetch(p, o).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
@@ -22,10 +22,37 @@ $('#search-form').onsubmit = async e => {
     d.innerHTML = `<input type="checkbox" aria-label="Select episode"><span><span class="t">${esc(r.instructions[0])}</span><span class="id">${esc(r.episode)}</span></span>`;
     const cb = d.querySelector('input');
     cb.onchange = () => { cb.checked ? selected.add(r.episode) : selected.delete(r.episode); updateSel(); };
-    d.querySelector('span').onclick = () => open(r.episode);
+    d.querySelector('span').onclick = () => { box.querySelectorAll('.pick.active').forEach(x => x.classList.remove('active')); d.classList.add('active'); showPreview(r.episode); };
     box.appendChild(d);
   }
 };
+// ------------------------------------------------------------ preview (before adding to the library)
+async function showPreview(eid) {
+  current = null; clearInterval(poll);   // a preview is not a library episode: nothing polls it, nothing is created
+  const det = $('#detail'), u = encodeURIComponent(eid);
+  det.innerHTML = `<section class="preview"><div class="head"><div class="title"><h1>Loading preview…</h1><p class="ep-meta"><span class="ep-id mono">${esc(eid)}</span></p></div></div>
+    <p class="dim">Reading the three camera videos from DROID's bucket (a few seconds the first time).</p></section>`;
+  let d; try { d = await (await fetch(`/api/preview/${u}`)).json(); } catch (e) { d = { detail: String(e) }; }
+  if (!d || !d.sheets) { det.innerHTML = errorBox('Preview failed', (d && d.detail) || 'unknown error'); return; }
+  const cams = { ext1: 'Exterior camera 1', ext2: 'Exterior camera 2', wrist: 'Wrist camera' };
+  det.innerHTML = `<section class="preview">
+    <div class="head"><div class="title"><h1>${esc(d.instructions[0] || 'DROID episode')}</h1>
+      <p class="ep-meta"><span class="ep-id mono">${esc(eid)}</span><span>${esc([d.success ? 'success' : 'failure', d.frames ? d.frames + ' frames' : '', d.building || ''].filter(Boolean).join('  ·  '))}</span></p>
+      <p class="ep-task">${d.recorded_task ? 'Recorded task: ' + esc(d.recorded_task) : ''}</p></div>
+      <div class="actions">${d.in_library ? '<button class="open-lib">Open in library</button>' : '<button class="add">Add to library</button>'}<button class="run-pv primary">Run pipeline</button></div></div>
+    ${d.instructions.length > 1 ? `<p class="hint">Also annotated as: ${d.instructions.slice(1).map(esc).join(' · ')}</p>` : ''}
+    <div class="pv-strips">${Object.entries(d.sheets).map(([c, url]) => `<figure class="pv"><a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(cams[c] || c)} frames"></a><figcaption>${esc(cams[c] || c)}: 8 evenly spaced frames</figcaption></figure>`).join('')}</div>
+  </section>`;
+  const add = async () => { await api(`/api/episode/${u}/add`, { method: 'POST' }); loadWorkspaces(); };
+  $('.add', det)?.addEventListener('click', async () => { await add(); open(eid); });
+  $('.open-lib', det)?.addEventListener('click', () => open(eid));
+  $('.run-pv', det).onclick = async () => {
+    const extra = prompt('Optional extra instructions for this run (leave empty for the standard playbook):', ''); if (extra === null) return;
+    await api(`/api/episode/${u}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instructions: extra }) });
+    open(eid);
+  };
+}
+
 $('#close-results').onclick = () => { $('#results-sec').hidden = true; };
 function updateSel() {
   $('#run-selected').disabled = !selected.size;
@@ -57,7 +84,7 @@ async function loadWorkspaces() {
 }
 
 async function deleteEpisode(e) {
-  if (!confirm(`Delete this episode from the library?\n\n${e.instructions || ''}\n${e.episode}\n\nIts workspace (videos, masks, trials) moves to the trash folder under the droid2sim root, so it can be restored.`)) return;
+  if (!confirm(`Delete this episode from the library?\n\n${e.instructions || ''}\n${e.episode}\n\nIts workspace (videos, masks, trials) moves to the trash folder under the droid2superdex root, so it can be restored.`)) return;
   const r = await fetch(`/api/episode/${encodeURIComponent(e.episode)}`, { method: 'DELETE' });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { alert('Could not delete: ' + (j.detail || r.statusText)); return; }
@@ -219,7 +246,14 @@ async function loadProbes(eid) {
 // ------------------------------------------------------------ refresh
 async function refresh() {
   if (!current) return; const eid = current; let s;
-  try { s = await api(`/api/episode/${encodeURIComponent(eid)}`); } catch { return; }
+  try { s = await api(`/api/episode/${encodeURIComponent(eid)}`); }
+  catch (e) {   // deleted (here or in another tab): stop polling it rather than ask about it forever
+    if (String(e.message) === '404' && eid === current) {
+      current = null; clearInterval(poll); history.replaceState(null, '', location.pathname);
+      $('#detail').innerHTML = '<div class="empty"><h1>Episode not in the library</h1><p>It was deleted. Pick another episode on the left.</p></div>'; loadWorkspaces();
+    }
+    return;
+  }
   if (eid !== current) return; const det = $('#detail'); lastState = s;
   $('.ep-title', det).textContent = (s.instructions && s.instructions[0]) || 'DROID episode';
   const lab = eid.split('+')[0], date = (eid.split('+')[2] || '').slice(0, 10);

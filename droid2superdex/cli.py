@@ -1,19 +1,19 @@
-"""droid2sim command line: every pipeline stage as a subcommand (also what Slurm jobs and the MCP server call).
+"""droid2superdex command line: every pipeline stage as a subcommand (also what Slurm jobs and the MCP server call).
 
-  python -m droid2sim.cli search "fold towel" [--exclude unfold]
-  python -m droid2sim.cli fetch EP
-  python -m droid2sim.cli segment EP --object "yellow towel" [--table "table"] [--where slurm|local]
-  python -m droid2sim.cli botrun EP
-  python -m droid2sim.cli calibrate EP [--refine]
-  python -m droid2sim.cli footprint EP --z Z
-  python -m droid2sim.cli spec EP --file spec.json          (save a scene spec under params/)
-  python -m droid2sim.cli build EP --spec NAME
-  python -m droid2sim.cli trial EP --spec NAME [--values JSON] [--duration S] [--validate] [--keep-rrd]
-  python -m droid2sim.cli submit EP --spec NAME [--values JSON] [--where slurm|local] [--validate] [--keep-rrd]
-  python -m droid2sim.cli sweep EP --spec NAME --axes JSON [--where slurm] [--duration S]
-  python -m droid2sim.cli results EP [--spec NAME]
-  python -m droid2sim.cli render EP --untuned TRIAL --tuned TRIAL
-  python -m droid2sim.cli status EP
+  python -m droid2superdex.cli search "fold towel" [--exclude unfold]
+  python -m droid2superdex.cli fetch EP
+  python -m droid2superdex.cli segment EP --object "yellow towel" [--table "table"] [--where slurm|local]
+  python -m droid2superdex.cli botrun EP
+  python -m droid2superdex.cli calibrate EP [--refine]
+  python -m droid2superdex.cli footprint EP --z Z
+  python -m droid2superdex.cli spec EP --file spec.json          (save a scene spec under params/)
+  python -m droid2superdex.cli build EP --spec NAME
+  python -m droid2superdex.cli trial EP --spec NAME [--values JSON] [--duration S] [--validate] [--keep-rrd]
+  python -m droid2superdex.cli submit EP --spec NAME [--values JSON] [--where slurm|local] [--validate] [--keep-rrd]
+  python -m droid2superdex.cli sweep EP --spec NAME --axes JSON [--where slurm] [--duration S]
+  python -m droid2superdex.cli results EP [--spec NAME]
+  python -m droid2superdex.cli render EP --untuned TRIAL --tuned TRIAL
+  python -m droid2superdex.cli status EP
 """
 import argparse, json, sys
 from . import config
@@ -24,7 +24,7 @@ def _p(x): print(json.dumps(x, indent=1, default=str))
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog='droid2sim'); sub = ap.add_subparsers(dest='cmd', required=True)
+    ap = argparse.ArgumentParser(prog='droid2superdex'); sub = ap.add_subparsers(dest='cmd', required=True)
     s = sub.add_parser('search'); s.add_argument('query'); s.add_argument('--exclude', default=''); s.add_argument('--limit', type=int, default=30); s.add_argument('--lab', default='')
     for c in ('describe', 'fetch', 'botrun', 'status', 'jobs'):
         x = sub.add_parser(c); x.add_argument('episode', nargs='?'); x.add_argument('--episode', dest='ep2')
@@ -62,7 +62,7 @@ def main(argv=None):
         from . import jobs; return _p(jobs.job_table(ws))
     if a.cmd == 'segment':
         from . import jobs
-        cmd = (f'cd {config.PKG.parent} && HF_HOME={config.HF_HOME} {config.SAM_PY} -m droid2sim.sam_worker {ws.dir} '
+        cmd = (f'cd {config.PKG.parent} && HF_HOME={config.HF_HOME} {config.SAM_PY} -m droid2superdex.sam_worker {ws.dir} '
                f'--object "{a.object}" --table "{a.table}" --cams {a.cams}')
         ws.update(lambda s: s.update(object_prompt=a.object, table_prompt=a.table))
         return _p(jobs.submit(ws, 'segment', cmd, 'segment', where=a.where, gpu=True, cpus=8, mem='48G', hours=4) if a.where == 'slurm'

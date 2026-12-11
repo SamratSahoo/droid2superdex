@@ -1,7 +1,7 @@
-"""droid2sim web UI (FastAPI): episode browser, one-button pipeline runs (Claude Code headless), progress, the four
+"""droid2superdex web UI (FastAPI): episode browser, one-button pipeline runs (Claude Code headless), progress, the four
 videos (real exterior, real wrist, untuned sim, tuned sim) and an interactive viewer of the tuned asset.
 
-Run on a cluster node:  superdex_droid2sim/envs/python.sh d2s -m droid2sim.web.app --port 8765
+Run on a cluster node:  droid2superdex/envs/python.sh d2s -m droid2superdex.web.app --port 8765
 Then on your laptop:    ssh -N -L 8765:<node>:8765 <login host>   and open http://localhost:8765
 """
 import argparse, asyncio, json, os, threading, time
@@ -14,7 +14,7 @@ from .. import agent, catalog, config, jobs, tune
 from ..workspace import Workspace, list_workspaces
 
 STATIC = Path(__file__).parent / 'static'
-app = FastAPI(title='droid2sim')
+app = FastAPI(title='droid2superdex')
 app.mount('/static', StaticFiles(directory=STATIC), name='static')
 
 
@@ -49,6 +49,25 @@ def describe(eid: str):
     return catalog.describe(eid)
 
 
+@app.get('/api/preview/{eid}')
+def preview_info(eid: str):
+    """Facts and frame strips for a search result, without adding it to the library."""
+    try:
+        d = catalog.preview(eid)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    d['sheets'] = {c: f'/api/preview/{eid}/sheet/{c}' for c in d['sheets']}
+    d['in_library'] = (config.episode_dir(eid) / 'state.json').exists()
+    return d
+
+
+@app.get('/api/preview/{eid}/sheet/{cam}')
+def preview_sheet(eid: str, cam: str):
+    p = config.CACHE / 'previews' / eid.replace('+', '_') / f'{cam}.jpg'
+    if cam not in catalog.PREVIEW_CAMS or not p.exists(): raise HTTPException(404)
+    return FileResponse(p, media_type='image/jpeg')
+
+
 @app.get('/api/preview/{eid}/{serial}')
 def preview(eid: str, serial: str):
     """Stream the raw DROID MP4 straight from GCS (for browsing before a run)."""
@@ -61,6 +80,15 @@ def preview(eid: str, serial: str):
 
 
 # ------------------------------------------------------------------ episodes
+def _ws(eid: str) -> Workspace:
+    """An existing workspace, or 404. Read endpoints must not create one (a tab still polling a deleted episode
+    would otherwise bring it back)."""
+    try:
+        return Workspace(eid, create=False)
+    except FileNotFoundError:
+        raise HTTPException(404, f'episode {eid} is not in the library (deleted?)')
+
+
 @app.get('/api/episodes')
 def episodes():
     out = []
@@ -73,7 +101,7 @@ def episodes():
 
 @app.get('/api/episode/{eid}')
 def episode(eid: str):
-    ws = Workspace(eid); s = ws.state(); s['agent'] = agent.status(eid); s['jobs'] = jobs.job_table(ws)[-40:]
+    ws = _ws(eid); s = ws.state(); s['agent'] = agent.status(eid); s['jobs'] = jobs.job_table(ws)[-40:]
     s['results'] = tune.results(ws)[:30]
     s['videos'] = {k: f'/api/episode/{eid}/file?path={Path(v).relative_to(ws.dir)}' for k, v in s.get('artifacts', {}).items()
                    if str(v).endswith('.mp4') and Path(v).exists()}
@@ -83,7 +111,7 @@ def episode(eid: str):
 @app.get('/api/episode/{eid}/timeline')
 def timeline(eid: str):
     """Per-frame occlusion-aware IoU of the best tuned / untuned trials + phases + frame times (for the scrub chart)."""
-    ws = Workspace(eid); s = ws.state(); best = s.get('best') or {}; out = {'series': {}}
+    ws = _ws(eid); s = ws.state(); best = s.get('best') or {}; out = {'series': {}}
     try:
         ep = ws.episode(); out['t'] = ep['t']; out['n'] = len(ep['t']); g = ep['g']; out['gripper'] = g
     except Exception:
@@ -104,7 +132,7 @@ def timeline(eid: str):
 def export(eid: str):
     """Download the UI's 2x2 bench (real exterior, real wrist, sim untuned, sim tuned) as one MP4."""
     from .. import render
-    ws = Workspace(eid)
+    ws = _ws(eid)
     try:
         out = render.export_panel(ws)
     except FileNotFoundError as e:
@@ -116,7 +144,7 @@ def export(eid: str):
 def export_prepare(eid: str):
     """Build (or reuse) the 2x2 export and say where to download it; the button then follows a plain link."""
     from .. import render
-    ws = Workspace(eid)
+    ws = _ws(eid)
     try:
         out = render.export_panel(ws)
     except FileNotFoundError as e:
@@ -126,7 +154,7 @@ def export_prepare(eid: str):
 
 @app.get('/api/episode/{eid}/probes')
 def probes_(eid: str):
-    ws = Workspace(eid); out = {}
+    ws = _ws(eid); out = {}
     for f in sorted(ws.path('probes').glob('*.json')) if ws.path('probes').exists() else []:
         r = json.loads(f.read_text()); out[f.stem] = {k: r.get(k) for k in ('kind', 'summary', 'material', 'seconds', 't')}
         out[f.stem]['images'] = [f'/api/episode/{eid}/file?path=probes/{p.name}' for p in sorted(ws.path('probes').glob(f'{f.stem}_*.png')) if p.stem.split(f.stem + '_')[-1] in ('hang', 'drape')]
@@ -144,6 +172,14 @@ def probes_(eid: str):
 def run(eid: str, body: dict = None):
     body = body or {}
     return agent.start(eid, extra=body.get('instructions', ''), model=body.get('model') or None)
+
+
+@app.post('/api/episode/{eid}/add')
+def add(eid: str):
+    """Add an episode to the library without running anything (creates its workspace)."""
+    if eid not in catalog.raw_index(): raise HTTPException(404, f'{eid} is not in the DROID raw release')
+    ws = Workspace(eid); ws.update(lambda s: s.setdefault('instructions', [str(x).strip() for x in catalog.annotations().get(eid, {}).values()]))
+    return {'episode': eid}
 
 
 @app.post('/api/episode/{eid}/stop')
@@ -167,7 +203,7 @@ def stage(eid: str, stage: str):
     """Intermediate results of one pipeline stage (contact sheets, mask overlays, calibration, specs, trials...)."""
     from .stages import stage_view
     if not (config.episode_dir(eid) / 'state.json').exists(): raise HTTPException(404, 'no such episode')
-    return stage_view(Workspace(eid), stage)
+    return stage_view(_ws(eid), stage)
 
 
 LIVE_JOB = {'pending', 'running', 'configuring', 'completing'}
@@ -182,7 +218,7 @@ def delete_episode(eid: str):
     if not (d / 'state.json').exists(): raise HTTPException(404, 'no such episode')
     if agent.status(eid).get('status') == 'running':
         raise HTTPException(409, 'The agent is still running on this episode. Press Stop first.')
-    live = [j['name'] for j in jobs.job_table(Workspace(eid)) if j.get('status') in LIVE_JOB]
+    live = [j['name'] for j in jobs.job_table(_ws(eid)) if j.get('status') in LIVE_JOB]
     if live:
         raise HTTPException(409, f'{len(live)} job(s) still running for this episode ({", ".join(live[:5])}{"…" if len(live) > 5 else ""}). '
                                  'Wait for them to finish or cancel them first.')
@@ -194,7 +230,7 @@ def delete_episode(eid: str):
 
 @app.get('/api/episode/{eid}/file')
 def file(eid: str, path: str):
-    ws = Workspace(eid); p = (ws.dir / path).resolve()
+    ws = _ws(eid); p = (ws.dir / path).resolve()
     if not str(p).startswith(str(ws.dir.resolve())) or not p.exists(): raise HTTPException(404)
     return FileResponse(p)
 
@@ -205,7 +241,7 @@ _SIMS = {}
 
 def _tuned_sim(eid: str, which: str = 'tuned', max_nodes: int = 1500):
     from ..viewer.sim import InteractiveSim
-    ws = Workspace(eid); best = ws.state().get('best') or {}
+    ws = _ws(eid); best = ws.state().get('best') or {}
     trial = best.get(which)
     if trial:
         r = json.loads(ws.path('runs', trial, 'result.json').read_text()); spec, values = r['spec'], r.get('values', {})
@@ -263,7 +299,7 @@ def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--host', default='0.0.0.0'); ap.add_argument('--port', type=int, default=8765)
     a = ap.parse_args()
     import uvicorn, socket
-    print(f'droid2sim UI on {socket.gethostname()}:{a.port}  ->  ssh -N -L {a.port}:{socket.gethostname()}:{a.port} <login>  then http://localhost:{a.port}', flush=True)
+    print(f'droid2superdex UI on {socket.gethostname()}:{a.port}  ->  ssh -N -L {a.port}:{socket.gethostname()}:{a.port} <login>  then http://localhost:{a.port}', flush=True)
     uvicorn.run(app, host=a.host, port=a.port, log_level='warning')
 
 

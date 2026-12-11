@@ -98,6 +98,47 @@ def recorded_task(pre, items):
         return None
 
 
+PREVIEW_CAMS = ('ext1', 'ext2', 'wrist')
+
+
+def preview(eid: str, n: int = 8) -> dict:
+    """Look at an episode before adding it: facts plus one frame strip per camera, read straight from the bucket
+    (each MP4 is a few MB) and cached under CACHE/previews/. Does not create a workspace."""
+    import cv2, tempfile
+    from concurrent.futures import ThreadPoolExecutor
+    pre, items = raw_prefix(eid)
+    if not pre: raise FileNotFoundError(f'{eid} is not in the DROID raw release')
+    out = config.CACHE / 'previews' / eid.replace('+', '_'); out.mkdir(parents=True, exist_ok=True)
+    mf = out / 'metadata.json'
+    if not mf.exists():
+        name = next(i['name'] for i in items if '/metadata_' in i['name'] and i['name'].endswith('.json'))
+        urllib.request.urlretrieve(f'{config.GCS}/gresearch/' + urllib.parse.quote(name), mf)
+    meta = json.loads(mf.read_text())
+
+    def sheet(cam):
+        dst = out / f'{cam}.jpg'
+        if dst.exists(): return cam, dst
+        mp4 = pre + f'recordings/MP4/{meta[f"{cam}_cam_serial"]}.mp4'
+        with tempfile.NamedTemporaryFile(suffix='.mp4') as tmp:
+            urllib.request.urlretrieve(f'{config.GCS}/gresearch/' + urllib.parse.quote(mp4), tmp.name)
+            cap = cv2.VideoCapture(tmp.name); total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)); tiles = []
+            for i in np.linspace(0, max(total - 1, 0), n).astype(int):
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(i)); ok, im = cap.read()
+                if not ok: continue
+                im = cv2.resize(im, (320, 180)); cv2.putText(im, str(i), (6, 20), 0, 0.6, (255, 255, 255), 2); tiles.append(im)
+            cap.release()
+        if not tiles: return cam, None
+        while len(tiles) % 4: tiles.append(np.zeros_like(tiles[0]))
+        cv2.imwrite(str(dst), np.vstack([np.hstack(tiles[k:k + 4]) for k in range(0, len(tiles), 4)]), [cv2.IMWRITE_JPEG_QUALITY, 85])
+        return cam, dst
+
+    with ThreadPoolExecutor(3) as ex:
+        sheets = dict(ex.map(sheet, PREVIEW_CAMS))
+    return {'episode': eid, 'instructions': list(annotations().get(eid, {}).values()), 'recorded_task': meta.get('current_task'),
+            'success': '/success/' in pre, 'frames': meta.get('trajectory_length'), 'building': meta.get('building'),
+            'sheets': {c: str(p) for c, p in sheets.items() if p}}
+
+
 def fetch(eid: str) -> dict:
     """Download trajectory.h5, metadata and the three mono MP4s into the workspace; write episode.json."""
     ws = Workspace(eid); ws.stage('fetch', 'running')
