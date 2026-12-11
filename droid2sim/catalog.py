@@ -34,7 +34,7 @@ def search(query: str, exclude: str = '', limit: int = 50, lab: str = '') -> lis
 def raw_prefix(eid: str):
     """GCS prefix of the raw episode folder (success, else failure) or None."""
     lab, _, ts = eid.split('+'); d = datetime.datetime.strptime(ts, '%Y-%m-%d-%Hh-%Mm-%Ss')
-    folder = d.strftime('%a_%b_%d_%H:%M:%S_%Y')
+    folder = d.ctime().replace(' ', '_')   # DROID folders are ctime() with spaces -> '_': days 1-9 are space-padded ('Thu_Jun__8_...')
     for s in ('success', 'failure'):
         pre = f'{config.DROID_PREFIX}/{lab}/{s}/{d:%Y-%m-%d}/{folder}/'
         items = _list(pre)
