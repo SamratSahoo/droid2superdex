@@ -18,6 +18,7 @@ if [ ! -x "$V/bin/python" ] || [ "$HERE/requirements-$ENV.txt" -nt "$V/.ok" ]; t
       echo "$LOCAL/superdex_link" > "$SP/superdex_repo.pth"
     fi
   fi
+  flock -u 9; exec 9>&-   # release before exec: otherwise python inherits the lock and every other job on this node waits for it to exit
 fi
 export PYTHONPATH="$HERE/..${PYTHONPATH:+:$PYTHONPATH}"
 exec "$V/bin/python" "$@"
