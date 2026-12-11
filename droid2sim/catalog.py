@@ -10,6 +10,31 @@ from . import config
 from .workspace import Workspace
 
 ANN = config.CACHE / 'aggregated-annotations-030724.json'
+RAW_INDEX = config.CACHE / 'raw_index_1.0.1.json'
+_raw_index = None
+
+
+def raw_index(refresh=False) -> dict:
+    """{episode id: GCS folder} for every episode in the raw release, from its metadata_<id>.json file.
+
+    DROID's language annotations also cover episodes whose raw data (full-resolution MP4s + trajectory.h5) was
+    never published, so an annotated id is not necessarily fetchable. Built once (about a minute) and cached."""
+    global _raw_index
+    if _raw_index is not None and not refresh: return _raw_index
+    if RAW_INDEX.exists() and not refresh:
+        _raw_index = json.loads(RAW_INDEX.read_text()); return _raw_index
+    out, tok = {}, None
+    while True:
+        u = (f'{config.GCS}/storage/v1/b/gresearch/o?prefix=' + urllib.parse.quote(config.DROID_PREFIX + '/')
+             + '&matchGlob=' + urllib.parse.quote('**/metadata_*.json') + '&fields=items(name),nextPageToken&maxResults=5000'
+             + (f'&pageToken={urllib.parse.quote(tok)}' if tok else ''))
+        d = json.load(urllib.request.urlopen(u, timeout=120))
+        for i in d.get('items', []):
+            n = i['name']; out[n.rsplit('/metadata_', 1)[1][:-len('.json')]] = n.rsplit('/', 1)[0] + '/'
+        tok = d.get('nextPageToken')
+        if not tok: break
+    RAW_INDEX.parent.mkdir(parents=True, exist_ok=True); RAW_INDEX.write_text(json.dumps(out)); _raw_index = out
+    return out
 
 
 def annotations() -> dict:
@@ -18,12 +43,15 @@ def annotations() -> dict:
     return json.loads(ANN.read_text())
 
 
-def search(query: str, exclude: str = '', limit: int = 50, lab: str = '') -> list:
-    """Episodes whose instructions match every word/regex in `query` (case-insensitive) and none in `exclude`."""
+def search(query: str, exclude: str = '', limit: int = 50, lab: str = '', fetchable_only: bool = True) -> list:
+    """Episodes whose instructions match every word/regex in `query` (case-insensitive) and none in `exclude`.
+    By default only episodes whose raw data is published (see raw_index); the rest cannot be fetched."""
     a = annotations(); words = [w for w in query.split() if w]; ex = [w for w in exclude.split() if w]
+    idx = raw_index() if fetchable_only else None
     out = []
     for k, v in a.items():
         if lab and not k.startswith(lab + '+'): continue
+        if idx is not None and k not in idx: continue
         txt = ' | '.join(str(x).strip() for x in v.values())
         if all(re.search(w, txt, re.I) for w in words) and not any(re.search(w, txt, re.I) for w in ex):
             out.append({'episode': k, 'instructions': [str(x).strip() for x in v.values()]})
@@ -33,6 +61,10 @@ def search(query: str, exclude: str = '', limit: int = 50, lab: str = '') -> lis
 
 def raw_prefix(eid: str):
     """GCS prefix of the raw episode folder (success, else failure) or None."""
+    pre = raw_index().get(eid)   # exact folder from the release's own metadata files
+    if pre:
+        items = _list(pre)
+        if items: return pre, items
     lab, _, ts = eid.split('+'); d = datetime.datetime.strptime(ts, '%Y-%m-%d-%Hh-%Mm-%Ss')
     folder = d.ctime().replace(' ', '_')   # DROID folders are ctime() with spaces -> '_': days 1-9 are space-padded ('Thu_Jun__8_...')
     for s in ('success', 'failure'):
@@ -71,7 +103,9 @@ def fetch(eid: str) -> dict:
     ws = Workspace(eid); ws.stage('fetch', 'running')
     pre, items = raw_prefix(eid)
     if not pre:
-        ws.stage('fetch', 'failed', error='raw folder not found'); raise FileNotFoundError(eid)
+        why = (f'{eid} has a language annotation but is not in the DROID raw release ({config.DROID_PREFIX}): its full-resolution '
+               'videos and trajectory were never published, so it cannot be fetched. Pick another episode (search only lists fetchable ones).')
+        ws.stage('fetch', 'failed', error=why); raise FileNotFoundError(why)
     want = [i['name'] for i in items if i['name'].endswith('trajectory.h5') or ('/metadata_' in i['name'] and i['name'].endswith('.json'))
             or ('/MP4/' in i['name'] and i['name'].endswith('.mp4') and 'stereo' not in i['name'])]
     for n in want:

@@ -51,8 +51,13 @@
       <a class="viewer btn" target="_blank" rel="noopener">Open interactive asset</a>
     </div>
   </section>
-  <ol class="track stages"></ol>
+  <ol class="track stages" aria-label="Pipeline stages: click one to see its results"></ol>
   <div class="stage-errors"></div>
+  <section class="panel stage-panel">
+    <div class="stage-panel-head"><h3 class="stage-panel-title">Stage results</h3><span class="stage-panel-status badge"></span></div>
+    <p class="hint stage-panel-info"></p>
+    <div class="stage-body"></div>
+  </section>
   <section class="bench">
     <div class="quad">
       <figure><video data-key="real_ext" muted playsinline preload="auto"></video><figcaption>Real · exterior camera</figcaption></figure>

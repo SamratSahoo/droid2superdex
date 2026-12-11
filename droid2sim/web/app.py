@@ -162,6 +162,36 @@ def transcript(eid: str, since: int = 0):
     return agent.transcript(eid, since)
 
 
+@app.get('/api/episode/{eid}/stage/{stage}')
+def stage(eid: str, stage: str):
+    """Intermediate results of one pipeline stage (contact sheets, mask overlays, calibration, specs, trials...)."""
+    from .stages import stage_view
+    if not (config.episode_dir(eid) / 'state.json').exists(): raise HTTPException(404, 'no such episode')
+    return stage_view(Workspace(eid), stage)
+
+
+LIVE_JOB = {'pending', 'running', 'configuring', 'completing'}
+
+
+@app.delete('/api/episode/{eid}')
+def delete_episode(eid: str):
+    """Remove an episode from the library. The workspace is moved to $D2S_ROOT/trash/, not erased, so it can be
+    restored by moving it back into episodes/. Refused while the agent or any of its jobs is still running."""
+    import shutil
+    d = config.episode_dir(eid)
+    if not (d / 'state.json').exists(): raise HTTPException(404, 'no such episode')
+    if agent.status(eid).get('status') == 'running':
+        raise HTTPException(409, 'The agent is still running on this episode. Press Stop first.')
+    live = [j['name'] for j in jobs.job_table(Workspace(eid)) if j.get('status') in LIVE_JOB]
+    if live:
+        raise HTTPException(409, f'{len(live)} job(s) still running for this episode ({", ".join(live[:5])}{"…" if len(live) > 5 else ""}). '
+                                 'Wait for them to finish or cancel them first.')
+    trash = config.ROOT / 'trash'; trash.mkdir(parents=True, exist_ok=True)
+    dst = trash / f'{d.name}__{time.strftime("%Y%m%d-%H%M%S")}'
+    shutil.move(str(d), str(dst))
+    return {'episode': eid, 'moved_to': str(dst)}
+
+
 @app.get('/api/episode/{eid}/file')
 def file(eid: str, path: str):
     ws = Workspace(eid); p = (ws.dir / path).resolve()

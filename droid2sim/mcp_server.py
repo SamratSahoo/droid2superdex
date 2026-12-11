@@ -38,7 +38,8 @@ def _cli(ws: Workspace, args: str, name: str, where='local', **kw):
 # ---------------------------------------------------------------- catalog
 @tool
 def search_episodes(query: str, exclude: str = '', limit: int = 30, lab: str = '') -> list:
-    """Find DROID episodes whose language instructions match every word/regex in `query` (case-insensitive)."""
+    """Find DROID episodes whose language instructions match every word/regex in `query` (case-insensitive).
+    Only episodes whose raw data is published (and so can be fetched) are returned."""
     return catalog.search(query, exclude, limit, lab)
 
 

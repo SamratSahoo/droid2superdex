@@ -48,13 +48,26 @@ async function loadWorkspaces() {
     const right = e.agent === 'running' ? '<span class="badge live">running</span>'
       : (e.best && e.best.tuned_score != null ? `<span class="badge">IoU ${fmt(e.best.tuned_score, 2)}</span>` : '');
     b.innerHTML = `<span class="t">${esc(e.instructions || 'DROID episode')}</span><span class="id">${esc(e.episode)}</span><span class="row"><span class="pips">${pips}</span>${right}</span>`;
-    b.onclick = () => open(e.episode); box.appendChild(b);
+    b.onclick = () => open(e.episode);
+    const w = document.createElement('div'); w.className = 'card-wrap'; w.appendChild(b);
+    const d = document.createElement('button'); d.className = 'del'; d.type = 'button'; d.textContent = 'Delete';
+    d.title = 'Remove this episode (its workspace moves to the trash folder)'; d.onclick = ev => { ev.stopPropagation(); deleteEpisode(e); };
+    w.appendChild(d); box.appendChild(w);
   }
+}
+
+async function deleteEpisode(e) {
+  if (!confirm(`Delete this episode from the library?\n\n${e.instructions || ''}\n${e.episode}\n\nIts workspace (videos, masks, trials) moves to the trash folder under the droid2sim root, so it can be restored.`)) return;
+  const r = await fetch(`/api/episode/${encodeURIComponent(e.episode)}`, { method: 'DELETE' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert('Could not delete: ' + (j.detail || r.statusText)); return; }
+  if (current === e.episode) { current = null; clearInterval(poll); $('#detail').innerHTML = '<div class="empty"><h1>Episode deleted</h1><p>Moved to ' + esc(j.moved_to || 'the trash folder') + '.</p></div>'; }
+  loadWorkspaces();
 }
 
 // ------------------------------------------------------------ episode
 async function open(eid) {
-  current = eid; tsince = 0; tl = null; lastState = null;
+  current = eid; tsince = 0; tl = null; lastState = null; selStage = null; stageKey = '';
   const det = $('#detail'); det.innerHTML = ''; det.appendChild($('#tpl-detail').content.cloneNode(true));
   $('.ep-id', det).textContent = eid; $('.ep-title', det).textContent = 'Loading…';
   $('.viewer', det).href = `/viewer/${encodeURIComponent(eid)}`;
@@ -117,6 +130,28 @@ function drawTimeline(box) {
 function drawPlayhead(frac) {
   const box = $('#detail .timeline'); const ln = box && box.querySelector('line.ph'); if (!ln || !isFinite(frac)) return;
   const W = box.clientWidth, x = 44 + (W - 54) * frac; ln.setAttribute('x1', x); ln.setAttribute('x2', x);
+}
+
+// ------------------------------------------------------------ stage results
+let selStage = null, stageKey = '';
+async function loadStage(eid) {
+  const stage = selStage; let d;
+  try { d = await api(`/api/episode/${encodeURIComponent(eid)}/stage/${stage}`); } catch { return; }
+  if (eid !== current || stage !== selStage) return;
+  const key = JSON.stringify(d); if (key === stageKey) return; stageKey = key;   // re-render only on change (keeps images and selection)
+  const det = $('#detail');
+  $('.stage-panel-title', det).textContent = `Stage results: ${stage}`;
+  const b = $('.stage-panel-status', det); b.textContent = d.status; b.className = 'stage-panel-status badge ' + d.status;
+  $('.stage-panel-info', det).textContent = d.info || '';
+  const html = (d.items || []).map(it => {
+    const h = it.title ? `<h4>${esc(it.title)}</h4>` : '';
+    if (it.kind === 'images') return h + (it.images.length ? `<div class="stage-imgs">${it.images.map(im => `<figure><a href="${esc(im.url)}" target="_blank" rel="noopener"><img src="${esc(im.url)}" alt="${esc(im.caption)}" loading="lazy"></a><figcaption>${esc(im.caption)}</figcaption></figure>`).join('')}</div>` : '<p class="dim">Nothing yet.</p>');
+    if (it.kind === 'kv') return h + `<dl class="kv">${it.rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+    if (it.kind === 'table') return h + (it.rows.length ? `<div class="scroll"><table><thead><tr>${it.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${it.rows.map(r => `<tr>${r.map(c => `<td class="${typeof c === 'number' ? 'num' : ''}">${esc(c ?? '–')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="dim">Nothing yet.</p>');
+    if (it.kind === 'text') return h + `<p class="stage-text">${esc(it.text)}</p>`;
+    return '';
+  }).join('');
+  $('.stage-body', det).innerHTML = (d.error ? errorBox(`${stage} failed`, d.error) : '') + (html || '<p class="dim">No results for this stage yet.</p>');
 }
 
 // ------------------------------------------------------------ copyable errors
@@ -193,7 +228,14 @@ async function refresh() {
   $('.ep-task', det).textContent = s.recorded_task ? `Recorded task: ${s.recorded_task}` : '';
   const running = s.agent && s.agent.status === 'running';
   $('.run', det).disabled = running; $('.stop', det).disabled = !running; $('.run', det).textContent = running ? 'Running…' : 'Run pipeline';
-  $('.stages', det).innerHTML = STAGES.map(k => { const st = (s.stages[k] || {}).status || 'pending'; return `<li class="${esc(st)}" title="${esc(st)}"><i></i>${esc(k)}</li>`; }).join('');
+  // default stage for the results panel: the one in progress, else the last one done
+  if (!selStage || !STAGES.includes(selStage)) {
+    const running = STAGES.find(k => (s.stages[k] || {}).status === 'running');
+    selStage = running || [...STAGES].reverse().find(k => (s.stages[k] || {}).status === 'done') || 'fetch';
+  }
+  $('.stages', det).innerHTML = STAGES.map(k => { const st = (s.stages[k] || {}).status || 'pending'; return `<li class="${esc(st)}${k === selStage ? ' sel' : ''}" data-stage="${esc(k)}" title="${esc(st)}: click for results"><i></i>${esc(k)}</li>`; }).join('');
+  $('.stages', det).onclick = ev => { const li = ev.target.closest('li[data-stage]'); if (!li) return; selStage = li.dataset.stage; stageKey = ''; $('.stage-body', det).innerHTML = '<p class="dim">Loading… (mask overlays take a few seconds the first time)</p>'; refresh(); };
+  loadStage(eid);
   // failed stages: the full message, selectable and copyable. Only re-rendered when it changes, so a selection survives refreshes.
   const se = $('.stage-errors', det), errs = STAGES.filter(k => (s.stages[k] || {}).status === 'failed')
     .map(k => errorBox(`${k} failed`, [s.stages[k].error, s.stages[k].info].filter(Boolean).join('\n') || 'no message recorded')).join('');
