@@ -24,6 +24,14 @@ def sim_video(ws: Workspace, run, simdir, name: str, size=(640, 360), color=(0.8
     iio.mimwrite(out, imgs, fps=episode_fps(ws), quality=8, macro_block_size=8); return out
 
 
+def _real_frame(ws: Workspace, cam, i, size):
+    """Real frame i (0-based), falling back to the nearest earlier one: ffmpeg can extract one frame fewer than the h5 has."""
+    for j in range(i, -1, -1):
+        img = cv2.imread(str(ws.path('frames', cam, f'{j + 1:04d}.png')))
+        if img is not None: return cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2RGB), size)
+    return np.zeros((size[1], size[0], 3), np.uint8)
+
+
 def comparison(ws: Workspace, untuned_run, untuned_dir, tuned_run, tuned_dir, labels=('Real: exterior camera', 'Real: wrist camera', 'Sim: untuned', 'Sim: tuned'), su=None, st=None) -> Path:
     """su / st: already-rendered sim frames (e.g. read back from sim_untuned.mp4 / sim_tuned.mp4); rendered here when None."""
     c = json.loads(ws.path('calib', 'camera.json').read_text()); n = ws.n_frames(); frames = list(range(n))
@@ -32,8 +40,7 @@ def comparison(ws: Workspace, untuned_run, untuned_dir, tuned_run, tuned_dir, la
     if st is None: st = [col for _, col, _, _, _ in score.sim_frames(ws, Path(tuned_run), Path(tuned_dir), frames, size=(W, H))]
     out = ws.path('renders', 'compare_4up.mp4'); wr = iio.get_writer(out, fps=episode_fps(ws), quality=8, macro_block_size=8)
     for i in frames:
-        ext = cv2.resize(cv2.cvtColor(cv2.imread(str(ws.path('frames', c['cam'], f'{i + 1:04d}.png'))), cv2.COLOR_BGR2RGB), (W, H))
-        wri = cv2.resize(cv2.cvtColor(cv2.imread(str(ws.path('frames', 'wrist', f'{i + 1:04d}.png'))), cv2.COLOR_BGR2RGB), (W, H))
+        ext, wri = (_real_frame(ws, cam, i, (W, H)) for cam in (c['cam'], 'wrist'))
         # copies: rendered / decoded frames can be read-only or non-contiguous, which cv2 drawing rejects
         tiles = [np.ascontiguousarray(x[..., :3], dtype=np.uint8).copy() for x in (ext, wri, cv2.resize(np.asarray(su[min(i, len(su) - 1)]), (W, H)), cv2.resize(np.asarray(st[min(i, len(st) - 1)]), (W, H)))]
         for t, lab in zip(tiles, labels):
