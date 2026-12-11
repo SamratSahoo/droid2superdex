@@ -1,0 +1,106 @@
+# droid2sim playbook: one DROID episode → a tuned SuperDex asset
+
+You are running the pipeline for ONE episode (id given in the prompt) through the `droid2sim` MCP tools.
+Work autonomously to the end. Record every decision with `add_note`, and mark stages with `set_stage`.
+Look at the images the tools produce (contact sheets, overlays) with the Read tool. Don't guess what's in a
+frame.
+
+## Hard rules
+- **Physics must be real.**
+  - No assists: no hidden attachments, no driven loads on the object, no contact filters, and no damping above
+    about 2 /s, which would act as air drag.
+  - The robot replays its recorded joints; the object moves only through contact.
+- **Deformables must pass `validate_trial` on every frame.** That means zero self-intersection, zero cloth
+  inside the robot, zero finger edges through the cloth and zero cloth below the support. Never report a
+  config that fails.
+- **Slurm:** trials are CPU jobs and never go to iliad-hgx-1 (`jobs.py` enforces this). Keep at most about 8
+  jobs in flight.
+- **Report honestly.** Give scores and what still differs. Don't overclaim.
+
+## Stages
+1. **fetch:** run `fetch_episode`, then `wait_jobs`. Read `renders/sheet_ext1.jpg`, `sheet_ext2.jpg` and
+   `sheet_wrist.jpg`. Decide:
+   - **object class:**
+     - `cloth_sheet`: towel, cloth;
+     - `tshirt`: shirt, sweater;
+     - `rigid_box`: block, box;
+     - `drawer_cabinet`: drawer, cabinet.
+   - **an object prompt for SAM 3,** e.g. 'yellow towel' or 'black t-shirt', specific enough to exclude
+     look-alikes;
+   - **a support prompt.**
+2. **segment:** run `segment` (GPU job) and `robot_replay` in parallel, then `wait_jobs`.
+3. **calibrate:** run `calibrate`.
+   - It picks the exterior camera whose DROID extrinsics best match the robot silhouette.
+   - If both cameras have robot IoU below about 0.6, rerun with `refine=true`.
+   - It writes grasp anchors: the pad position and lowest fingertip z for each gripper close.
+4. **support surface:**
+   - **Height (z):** a pinched object rests below the lowest fingertip at its grasp. So the support top is
+     roughly the lowest fingertip z minus the object's thickness (a few mm for cloth). Check this against the
+     table mask.
+   - **Round tables:** use `fit_round_table` at that z.
+   - **Big rectangular tables:** use a `box` support of about 1.2 × 1.6 m centred under the object.
+   - **Friction:** use μ about 1.25 (the engine pairs friction as √(μa·μb), so this gives ≈1 against cloth
+     at μ 0.8).
+5. **placement:** run `footprint` at the support z to get the object's extent and pose.
+   - For cloth the grasp anchors must lie ON the object's edge as the real fingers do. Check
+     `renders/sheet_wrist.jpg`.
+   - Exterior-camera placement can be centimetres off. If the anchor is off the object, shift the object along
+     its axis until the pad lands where the real fingers grab.
+   - T-shirts can start pre-folded (`fold_lengthwise`), with a footprint half as wide as the shirt.
+6. **build:** `save_scene_spec` with
+   - **name:** `untuned`, a plausible but deliberately naive material (e.g. bending 100× too stiff);
+   - **robot:** `{"mu_pad": 3.0, "grip_effort": 20}` (rubber pads);
+   - **dt:** 0.001;
+   - **contact:** cloth defaults (2 mm skin, self-contact on).
+
+   Then save a second spec named `base` with the same geometry and a starting material:
+
+   | parameter | value |
+   | --- | --- |
+   | membrane μ = λ | 120 N/m (knit fabric shears easily: 1500 behaves like paper and slides as a whole) |
+   | bending | 1e-5 N·m |
+   | density | 0.15 (shirts) to 0.5 (towels) kg/m² |
+7. **baseline:** run `run_trial` for `base` and `untuned` (whole episode, `keep_rrd=true`). Open `overlay_image`
+   at frames across the episode.
+   - **First, does the grasp happen?** If the object never lifts, fix geometry before material:
+     - placement along the grasp axis;
+     - support z (fingertips must press the cloth: about 1–3 mm into its contact skin);
+     - pad friction.
+   - **If the whole sheet slides or turns instead of folding:** lower the membrane stiffness or raise the
+     support friction.
+   - **If the fold opens on release:** check whether a finger hooks the cloth (overlay around the release).
+8. **tune:** use `sweep` over 2–3 tunables at a time on shortened trials (`duration_s` covering the phase that
+   differs). Each round, take the best 1–2 and refine around them (×/÷3 for log parameters).
+   - Rank by score (occlusion-aware IoU) and look at the phases: untouched, each grasp, the gaps between grasps.
+   - Stop when gains are below 0.01 or after about 4 rounds.
+9. **validate:** run the best trial over the whole episode with `validate=true`.
+   - If any frame fails, fix the physics, not the check: finer mesh (`res`), contact skin, support z or grip
+     effort. Then re-run.
+   - The untuned run must also pass, or be replaced by another clearly-wrong material that does.
+10. **realism:** run `run_probes` on the best trial. It gives bending length, stretch, hang, drape and slide friction
+    against real-fabric bands.
+    - The video constrains the material only weakly in places, so use the probes to resolve that.
+    - Effective cloth friction in this contact model is about 1.7× the nominal pair value. Calibrate support friction
+      from the slide probe, not from the numbers in the spec.
+    - For parameters outside the band, test candidates with `run_probes` (`values_json`), then replay the best
+      in-band candidate on the whole episode with `validate=true`.
+    - Prefer the in-band material unless it costs more than about 0.02 IoU. Report both outcomes either way.
+11. **render:** run `render_videos` with the untuned and tuned trials (both need `sim.rrd`: run them with
+    `keep_rrd=true` or `validate=true`).
+    - Finish with `add_note`: the final scores, per-phase table, material values, scene changes, validation
+      result, and what still differs.
+    - `set_stage` render done.
+
+## Known-good numbers (DROID FR3 + 2F-85)
+- **Gripper mount:** 90° about link8 (DROID mount). Wrist ZED Mini fx is about 730 px.
+- **Towel (AUTOLab):**
+  - membrane μ = λ = 120;
+  - bending 1e-5;
+  - 0.5 kg/m²;
+  - friction 0.8;
+  - support μ 1.25;
+  - pad μ 3.0;
+  - 6 mm mesh;
+  - 1 ms step;
+  - occlusion-aware IoU 0.73, with zero penetration on 267 frames.
+- **Drawer (GuptaLab):** coulomb and viscous joint friction and drawer mass dominate.

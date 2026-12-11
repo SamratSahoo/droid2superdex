@@ -1,0 +1,422 @@
+{
+ "cycles": [
+  {
+   "childLink": 5,
+   "jointFromChildLink": {
+    "translation": [
+     0.017899999395012856,
+     0,
+     -0.006515000015497208
+    ]
+   },
+   "parentLink": 2
+  },
+  {
+   "childLink": 9,
+   "jointFromChildLink": {
+    "translation": [
+     -0.017899999395012856,
+     0,
+     -0.006515000015497208
+    ]
+   },
+   "parentLink": 6
+  }
+ ],
+ "defaultPose": [
+  0.3490658700466156,
+  0.3490658700466156,
+  -0.3490658700466156,
+  -0.3490658700466156,
+  -0.3490658700466156,
+  0.3490658700466156
+ ],
+ "joints": [
+  {
+   "name": "2f_85_world_joint",
+   "type": "Free"
+  },
+  {
+   "name": "2f_85_base_joint",
+   "type": "Hard"
+  },
+  {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "friction": {
+    "viscous": 0.10000000149011612
+   },
+   "limitStiffness": 1000,
+   "name": "2f_85_left_inner_knuckle_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     0.01269999984651804,
+     0,
+     0.061420001089572906
+    ]
+   },
+   "type": "Revolute"
+  },
+  {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "effortLimit": 27,
+   "friction": {
+    "viscous": 0.10000000149011612
+   },
+   "limitStiffness": 1000,
+   "maxLimit": [
+    0,
+    -0.800000011920929,
+    0
+   ],
+   "minLimit": [
+    0,
+    0,
+    0
+   ],
+   "name": "2f_85_left_knuckle_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     0.0306011401116848,
+     0,
+     0.0549045205116272
+    ]
+   },
+   "type": "Revolute"
+  },
+  {
+   "name": "2f_85_left_finger_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     0.03152615949511528,
+     0,
+     -0.0037634701002389193
+    ]
+   },
+   "type": "Hard"
+  },
+  {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "friction": {
+    "viscous": 0.10000000149011612
+   },
+   "limitStiffness": 1000,
+   "name": "2f_85_left_finger_tip_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     0.005631340201944113,
+     0,
+     0.04718514904379845
+    ]
+   },
+   "type": "Revolute"
+  },
+  {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "friction": {
+    "viscous": 0.10000000149011612
+   },
+   "limitStiffness": 1000,
+   "name": "2f_85_right_inner_knuckle_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     -0.01269999984651804,
+     0,
+     0.061420001089572906
+    ]
+   },
+   "type": "Revolute"
+  },
+  {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "friction": {
+    "viscous": 0.10000000149011612
+   },
+   "limitStiffness": 1000,
+   "maxLimit": [
+    0,
+    0,
+    0
+   ],
+   "minLimit": [
+    0,
+    0.800000011920929,
+    0
+   ],
+   "name": "2f_85_right_knuckle_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     -0.0306011401116848,
+     0,
+     0.0549045205116272
+    ]
+   },
+   "type": "Revolute"
+  },
+  {
+   "name": "2f_85_right_finger_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     -0.03152615949511528,
+     0,
+     -0.0037634701002389193
+    ]
+   },
+   "type": "Hard"
+  },
+  {
+   "axis": [
+    0,
+    -1,
+    0
+   ],
+   "friction": {
+    "viscous": 0.10000000149011612
+   },
+   "limitStiffness": 1000,
+   "name": "2f_85_right_finger_tip_joint",
+   "parentLinkFromJoint": {
+    "translation": [
+     -0.005631340201944113,
+     0,
+     0.04718514904379845
+    ]
+   },
+   "type": "Revolute"
+  }
+ ],
+ "linearTransmissions": [
+  {
+   "allowCompressiveForce": true,
+   "jointAxisDisps": [
+    0,
+    0
+   ],
+   "jointCoefficients": [
+    0.009999999776482582,
+    0.009999999776482582
+   ],
+   "jointIndices": [
+    3,
+    7
+   ],
+   "name": "actuator_coupling",
+   "stiffness": 100000
+  }
+ ],
+ "links": [
+  {
+   "name": "2f_85_world",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    0,
+    2.2739999621990137e-05,
+    0.03232287988066673
+   ],
+   "mass": 0.6632019877433777,
+   "momentOfInertia": [
+    0.000516178144607693,
+    2.9360000652900453e-08,
+    0,
+    0.0005880220560356975,
+    -3.2296000540554815e-07,
+    0.0003946277720388025
+   ],
+   "name": "2f_85_base_link",
+   "parentLink": 0,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_robotiq_base.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_robotiq_base.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    0.01897699013352394,
+    0.00015001000429037958,
+    0.02247101068496704
+   ],
+   "mass": 0.029693763703107834,
+   "momentOfInertia": [
+    9.571360351401381e-06,
+    0,
+    -3.934239884983981e-06,
+    8.690560207469389e-06,
+    0,
+    8.191440429072827e-06
+   ],
+   "name": "2f_85_left_inner_knuckle_link",
+   "parentLink": 1,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_left_inner_knuckle.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_left_inner_knuckle.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    0.012131970375776291,
+    0.00019999999494757503,
+    -0.0005864700069651008
+   ],
+   "mass": 0.013847731985151768,
+   "momentOfInertia": [
+    3.523200007293781e-07,
+    0,
+    1.1744000261160181e-07,
+    2.3194400000647875e-06,
+    0,
+    2.2313599856715882e-06
+   ],
+   "name": "2f_85_left_knuckle_link",
+   "parentLink": 1,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_left_knuckle.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_left_knuckle.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    0.0034689900930970907,
+    -0.0007944700191728771,
+    0.01867121085524559
+   ],
+   "mass": 0.04260376840829849,
+   "momentOfInertia": [
+    1.3857919839210808e-05,
+    0,
+    -2.172640051867347e-06,
+    1.1832080417661928e-05,
+    0,
+    5.196719939704053e-06
+   ],
+   "name": "2f_85_left_finger_link",
+   "parentLink": 3,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_left_finger.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_left_finger.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    -0.014567060396075249,
+    -0.0007999999797903001,
+    0.016497010365128517
+   ],
+   "mass": 0.04268588870763779,
+   "momentOfInertia": [
+    1.0481519893801305e-05,
+    0,
+    3.523199893606943e-06,
+    1.1978880138485692e-05,
+    0,
+    4.2278397813788615e-06
+   ],
+   "name": "2f_85_left_finger_tip_link",
+   "parentLink": 4,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_left_finger_tip.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_left_finger_tip.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    -0.01926824077963829,
+    5.000999954063445e-05,
+    0.022221779450774193
+   ],
+   "mass": 0.029693763703107834,
+   "momentOfInertia": [
+    9.424559721082915e-06,
+    0,
+    3.963600192946615e-06,
+    8.690560207469389e-06,
+    0,
+    8.338240149896592e-06
+   ],
+   "name": "2f_85_right_inner_knuckle_link",
+   "parentLink": 1,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_right_inner_knuckle.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_right_inner_knuckle.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    -0.012131970375776291,
+    0.00019999999494757503,
+    -0.0005864700069651008
+   ],
+   "mass": 0.013847731985151768,
+   "momentOfInertia": [
+    3.523200007293781e-07,
+    0,
+    -1.1744000261160181e-07,
+    2.3194400000647875e-06,
+    0,
+    2.2313599856715882e-06
+   ],
+   "name": "2f_85_right_knuckle_link",
+   "parentLink": 1,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_right_knuckle.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_right_knuckle.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    -0.0034689900930970907,
+    -5.530000180442585e-06,
+    0.01867121085524559
+   ],
+   "mass": 0.04260376840829849,
+   "momentOfInertia": [
+    1.3857919839210808e-05,
+    0,
+    2.172640051867347e-06,
+    1.1832080417661928e-05,
+    0,
+    5.196719939704053e-06
+   ],
+   "name": "2f_85_right_finger_link",
+   "parentLink": 7,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_right_finger.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_right_finger.mochi.h5",
+   "layer": "Gripper"
+  },
+  {
+   "centerOfMass": [
+    0.014567060396075249,
+    4.999999873689376e-05,
+    0.016497010365128517
+   ],
+   "mass": 0.04268588870763779,
+   "momentOfInertia": [
+    1.0481519893801305e-05,
+    0,
+    -3.523199893606943e-06,
+    1.1978880138485692e-05,
+    0,
+    4.2278397813788615e-06
+   ],
+   "name": "2f_85_right_finger_tip_link",
+   "parentLink": 8,
+   "renderModel": "@bots/grippers/2f_85/render/2f_85_right_finger_tip.glb",
+   "shape": "@bots/grippers/2f_85/collision/2f_85_right_finger_tip.mochi.h5",
+   "layer": "Gripper"
+  }
+ ],
+ "name": "2f_85"
+}

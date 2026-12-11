@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Interactive asset</title>
+<meta name="claude:search" content="Live SuperDex physics view of one tuned asset from a DROID episode. Drag the cloth to pull it, shift-click to poke, or run one-click probes such as lifting a corner or a gust of air. Full-window 3D view with a floating control panel in the droid2sim datasheet style.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  html,body{height:100%;overflow:hidden}
+  .stage{position:absolute;inset:44px 0 0 0;background:#14161b}
+  .stage canvas{display:block}
+  .ctl{position:absolute;top:56px;left:12px;width:min(300px,calc(100vw - 24px));background:rgba(15,17,21,.85);backdrop-filter:blur(4px);border:1px solid var(--line-2);border-radius:8px;padding:12px 14px;max-height:calc(100% - 70px);overflow:auto}
+  .ctl h2{font-size:11px;margin:0 0 4px;color:var(--text-2);text-transform:uppercase;letter-spacing:.06em}
+  .ctl p{margin:0 0 10px;font-size:12px;color:var(--text-3)}
+  .grp{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+  .grp button{height:26px;padding:0 9px;font-size:12px}
+  .seg{display:inline-flex;border:1px solid var(--line-2);border-radius:6px;overflow:hidden}
+  .seg button{border:0;border-radius:0;height:28px;background:transparent;color:var(--text-2);border-right:1px solid var(--line-2)}
+  .seg button:last-child{border-right:0}
+  .seg button.on{background:var(--panel-3);color:var(--text)}
+  .sl{display:grid;grid-template-columns:7em minmax(0,1fr) 4.6em;gap:8px;align-items:center;font-size:12px;margin:8px 0;color:var(--text-2)}
+  .sl output{text-align:right;white-space:nowrap;font-family:var(--mono);color:var(--text-3)}
+  input[type=range]{accent-color:var(--cobalt);width:100%;padding:0;border:0;background:transparent}
+  .readout{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--text-3);display:grid;gap:3px}
+  .readout b{color:var(--ink);font-weight:600}
+  .hud{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(15,17,21,.85);border:1px solid var(--line-2);border-radius:6px;padding:6px 12px;font:12px var(--mono);color:var(--text-2)}
+  .hud b{color:var(--text)}
+  .loading{position:absolute;inset:44px 0 0 0;display:grid;place-items:center;color:var(--text-3);font-size:13px;pointer-events:none}
+</style>
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js", "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/" } }</script>
+</head>
+<body>
+<header class="strip">
+  <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>droid2sim</a>
+  <span class="tag" id="title">interactive asset</span>
+</header>
+<div class="stage" id="view"></div>
+<div class="loading" id="loading">Building the SuperDex scene…</div>
+<aside class="ctl">
+  <h2>Interact with the asset</h2>
+  <p>Drag to pull it on a spring. Shift-click to poke. Right-drag to orbit, scroll to zoom.</p>
+  <div class="seg" role="group" aria-label="Asset"><button id="w-tuned" class="on">Tuned</button><button id="w-untuned">Untuned</button></div>
+  <div class="grp"><button id="pause">Pause</button><button id="reset">Reset</button></div>
+  <div class="grp" aria-label="Probes"><button id="p-lift">Lift a corner</button><button id="p-gust">Gust of air</button><button id="p-hang">Hang by corner</button></div>
+  <label class="sl" for="k">Pull stiffness<input id="k" type="range" min="5" max="200" value="40"><output id="kv">40 N/m</output></label>
+  <label class="sl" for="r">Grab radius<input id="r" type="range" min="1" max="8" value="2"><output id="rv">2 cm</output></label>
+  <label class="sl" for="pf">Poke force<input id="pf" type="range" min="0.5" max="10" step="0.5" value="2"><output id="pfv">2 N</output></label>
+  <div class="readout" id="readout">connecting…</div>
+</aside>
+<div class="hud" id="hud"><b id="rt">0.00</b>× real time · t = <span id="simt">0.00</span> s</div>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+const eid = decodeURIComponent(location.pathname.split('/').pop());
+document.getElementById('title').textContent = eid;
+const el = document.getElementById('view'), readout = document.getElementById('readout'), loading = document.getElementById('loading');
+const dark = true;   // dark tool theme
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(devicePixelRatio); renderer.shadowMap.enabled = true; el.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x14161b);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.01, 30); camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+scene.add(new THREE.HemisphereLight(0xffffff, 0x1c2029, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(0.4, -0.9, 2.2); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.004; Object.assign(sun.shadow.camera, { left: -1.2, right: 1.2, top: 1.2, bottom: -1.2, near: 0.1, far: 6 }); scene.add(sun);
+const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({ color: 0x14161b, roughness: 1 }));
+floor.receiveShadow = true; scene.add(floor);
+function resize() { const w = el.clientWidth, h = el.clientHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize); resize();
+
+let ws, mesh, geom, n = 0, paused = false, grabbing = false, which = 'tuned', frames = 0, lastT = performance.now(), simT = 0, simT0 = 0, script = null;
+const dragPlane = new THREE.Plane(), ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+const marker = new THREE.Mesh(new THREE.SphereGeometry(0.007, 16, 12), new THREE.MeshBasicMaterial({ color: 0x5b8cff })); marker.visible = false; scene.add(marker);
+const tether = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x5b8cff })); tether.visible = false; scene.add(tether);
+let supportMesh = null, grabNode = -1;
+const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+const nodePos = i => { const p = geom.attributes.position; return new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)); };
+
+function connect() {
+  if (ws) ws.close(); script = null;
+  if (mesh) { scene.remove(mesh); mesh = null; } if (supportMesh) { scene.remove(supportMesh); supportMesh = null; }
+  loading.style.display = 'grid'; loading.textContent = 'Building the SuperDex scene…';
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/viewer/${encodeURIComponent(eid)}?which=${which}`);
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = ev => {
+    if (typeof ev.data === 'string') {
+      const m = JSON.parse(ev.data);
+      if (m.type === 'error') { loading.textContent = 'Could not build the scene: ' + m.error; return; }
+      if (m.type === 'init') init(m);
+      if (m.type === 'corner' && script) script.start(m.node);
+      return;
+    }
+    const a = new Float32Array(ev.data); simT = a[0];
+    if (geom) { geom.attributes.position.array.set(a.subarray(1, 1 + 3 * n)); geom.attributes.position.needsUpdate = true; geom.computeVertexNormals(); geom.computeBoundingSphere(); }
+    frames++;
+  };
+  ws.onclose = () => { readout.insertAdjacentHTML('beforeend', '<span>Disconnected. Reset or reload to reconnect.</span>'); };
+}
+
+function init(m) {
+  loading.style.display = 'none'; n = m.n;
+  geom = new THREE.BufferGeometry(); geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * n), 3)); geom.setIndex(m.tris);
+  mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color: 0xe0c040, roughness: 0.85, side: THREE.DoubleSide }));
+  mesh.castShadow = true; mesh.receiveShadow = false; scene.add(mesh);
+  const s = m.support; let c = new THREE.Vector3(0.6, 0, 0);
+  if (s && s.type !== 'none') {
+    const g = s.type === 'round' ? new THREE.CylinderGeometry(s.radius, s.radius, 0.04, 96) : new THREE.BoxGeometry(s.size[0], 0.04, s.size[1]);
+    supportMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x9aa0ad, roughness: 0.75 }));
+    supportMesh.rotation.x = Math.PI / 2; supportMesh.position.set(s.center[0], s.center[1], s.z - 0.02); supportMesh.receiveShadow = true; scene.add(supportMesh);
+    c = new THREE.Vector3(s.center[0], s.center[1], s.z); floor.position.z = s.z - 0.75;
+  }
+  controls.target.copy(c); camera.position.set(c.x - 0.9, c.y - 0.7, c.z + 0.75); controls.update();
+  const mat = m.meta.values && Object.keys(m.meta.values).length ? Object.entries(m.meta.values).map(([k, v]) => `${k} ${v}`).join(', ') : 'scene defaults';
+  readout.innerHTML = `<span><b>${which === 'tuned' ? 'Tuned' : 'Untuned'}</b> · ${m.kind} · ${n} nodes · step ${(m.dt * 1000).toFixed(1)} ms</span><span>Scene ${m.meta.spec}</span><span>Material: ${mat}</span>`;
+  readout.querySelectorAll('span').forEach(x => x.textContent = x.textContent);
+}
+
+function pick(e) {
+  if (!mesh) return null; const r = renderer.domElement.getBoundingClientRect();
+  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(mouse, camera);
+  const hit = ray.intersectObject(mesh)[0]; if (!hit) return null;
+  let best = hit.face.a, bd = 1e9; for (const i of [hit.face.a, hit.face.b, hit.face.c]) { const d = hit.point.distanceTo(nodePos(i)); if (d < bd) { bd = d; best = i; } }
+  return { node: best, point: hit.point };
+}
+function beginGrab(node, point) {
+  grabbing = true; grabNode = node; controls.enabled = false;
+  dragPlane.setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), point);
+  marker.position.copy(point); marker.visible = tether.visible = true;
+  send({ type: 'grab', node, target: point.toArray(), radius: +document.getElementById('r').value / 100 });
+}
+function endGrab() { if (!grabbing) return; grabbing = false; grabNode = -1; controls.enabled = true; marker.visible = tether.visible = false; send({ type: 'release' }); }
+renderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return; const h = pick(e); if (!h) return; script = null;
+  if (e.shiftKey) { const dir = new THREE.Vector3().subVectors(h.point, camera.position).normalize(); send({ type: 'poke', node: h.node, dir: dir.toArray(), newtons: +document.getElementById('pf').value }); return; }
+  beginGrab(h.node, h.point);
+});
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!grabbing || script) return; const r = renderer.domElement.getBoundingClientRect();
+  mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(mouse, camera);
+  const p = new THREE.Vector3(); if (ray.ray.intersectPlane(dragPlane, p)) { marker.position.copy(p); send({ type: 'move', target: p.toArray() }); }
+});
+addEventListener('pointerup', () => { if (!script) endGrab(); });
+
+// one-click probes: scripted spring targets driven from the browser
+function lift(height, hold) {
+  script = { start(node) { const p0 = nodePos(node); beginGrab(node, p0); const t0 = performance.now();
+    this.tick = () => { const u = Math.min(1, (performance.now() - t0) / 1500), p = p0.clone(); p.z += height * u; marker.position.copy(p); send({ type: 'move', target: p.toArray() });
+      if (u >= 1 && !hold && performance.now() - t0 > 3500) { endGrab(); script = null; } }; } };
+  send({ type: 'corner' });
+}
+document.getElementById('p-lift').onclick = () => lift(0.2, false);
+document.getElementById('p-hang').onclick = () => lift(0.6, true);
+document.getElementById('p-gust').onclick = () => { const d = new THREE.Vector3().subVectors(controls.target, camera.position).setZ(0).normalize(); d.z = 0.6; send({ type: 'gust', dir: d.toArray(), newtons: 1.5, seconds: 0.6 }); };
+document.getElementById('pause').onclick = e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; send({ type: 'pause', value: paused }); };
+document.getElementById('reset').onclick = () => { script = null; endGrab(); send({ type: 'reset' }); };
+for (const w of ['tuned', 'untuned']) document.getElementById('w-' + w).onclick = () => {
+  which = w; document.getElementById('w-tuned').classList.toggle('on', w === 'tuned'); document.getElementById('w-untuned').classList.toggle('on', w === 'untuned'); connect();
+};
+const units = { k: ' N/m', r: ' cm', pf: ' N' };
+for (const id of ['k', 'r', 'pf']) document.getElementById(id).oninput = e => {
+  document.getElementById(id + 'v').textContent = e.target.value + units[id];
+  if (id === 'k') send({ type: 'drag_params', k: +e.target.value, c: 0.6 * Math.sqrt(+e.target.value / 40) });
+};
+function loop() {
+  requestAnimationFrame(loop); controls.update();
+  if (script && script.tick) script.tick();
+  if (grabbing && grabNode >= 0 && geom) { const a = nodePos(grabNode); tether.geometry.setFromPoints([a, marker.position]); }
+  renderer.render(scene, camera);
+  const now = performance.now(); if (now - lastT > 1000) { document.getElementById('rt').textContent = ((simT - simT0) / ((now - lastT) / 1000)).toFixed(2); document.getElementById('simt').textContent = simT.toFixed(2); simT0 = simT; frames = 0; lastT = now; }
+}
+connect(); loop();
+</script>
+</body>
+</html>

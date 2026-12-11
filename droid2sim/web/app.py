@@ -1,0 +1,199 @@
+"""droid2sim web UI (FastAPI): episode browser, one-button pipeline runs (Claude Code headless), progress, the four
+videos (real exterior, real wrist, untuned sim, tuned sim) and an interactive viewer of the tuned asset.
+
+Run on a cluster node:  superdex_droid2sim/envs/python.sh d2s -m droid2sim.web.app --port 8765
+Then on your laptop:    ssh -N -L 8765:<node>:8765 <login host>   and open http://localhost:8765
+"""
+import argparse, asyncio, json, os, threading, time
+from pathlib import Path
+import numpy as np
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from .. import agent, catalog, config, jobs, tune
+from ..workspace import Workspace, list_workspaces
+
+STATIC = Path(__file__).parent / 'static'
+app = FastAPI(title='droid2sim')
+app.mount('/static', StaticFiles(directory=STATIC), name='static')
+
+
+@app.get('/', response_class=HTMLResponse)
+def index():
+    return (STATIC / 'index.html').read_text()
+
+
+@app.get('/viewer/{eid}', response_class=HTMLResponse)
+def viewer_page(eid: str):
+    return (STATIC / 'viewer.html').read_text()
+
+
+# ------------------------------------------------------------------ catalog
+@app.get('/api/search')
+def search(q: str, exclude: str = '', limit: int = 40, lab: str = ''):
+    return catalog.search(q, exclude, limit, lab)
+
+
+@app.get('/api/describe/{eid}')
+def describe(eid: str):
+    return catalog.describe(eid)
+
+
+@app.get('/api/preview/{eid}/{serial}')
+def preview(eid: str, serial: str):
+    """Stream the raw DROID MP4 straight from GCS (for browsing before a run)."""
+    d = catalog.describe(eid)
+    name = next((k for k in d['files'] if k.endswith(f'MP4/{serial}.mp4')), None)
+    if not name: raise HTTPException(404)
+    from fastapi.responses import RedirectResponse
+    import urllib.parse
+    return RedirectResponse(f'{config.GCS}/gresearch/' + urllib.parse.quote(d['prefix'] + name))
+
+
+# ------------------------------------------------------------------ episodes
+@app.get('/api/episodes')
+def episodes():
+    out = []
+    for s in list_workspaces():
+        a = s.get('agent', {})
+        out.append({'episode': s['episode'], 'instructions': (s.get('instructions') or [''])[0],
+                    'stages': {k: v['status'] for k, v in s['stages'].items()}, 'best': s.get('best'), 'agent': a.get('status')})
+    return out
+
+
+@app.get('/api/episode/{eid}')
+def episode(eid: str):
+    ws = Workspace(eid); s = ws.state(); s['agent'] = agent.status(eid); s['jobs'] = jobs.job_table(ws)[-40:]
+    s['results'] = tune.results(ws)[:30]
+    s['videos'] = {k: f'/api/episode/{eid}/file?path={Path(v).relative_to(ws.dir)}' for k, v in s.get('artifacts', {}).items()
+                   if str(v).endswith('.mp4') and Path(v).exists()}
+    return s
+
+
+@app.get('/api/episode/{eid}/timeline')
+def timeline(eid: str):
+    """Per-frame occlusion-aware IoU of the best tuned / untuned trials + phases + frame times (for the scrub chart)."""
+    ws = Workspace(eid); s = ws.state(); best = s.get('best') or {}; out = {'series': {}}
+    try:
+        ep = ws.episode(); out['t'] = ep['t']; out['n'] = len(ep['t']); g = ep['g']; out['gripper'] = g
+    except Exception:
+        return out
+    from ..score import default_phases
+    out['phases'] = s.get('phases') or default_phases(ws)
+    for k in ('tuned', 'untuned'):
+        tr = best.get(k)
+        if not tr: continue
+        f = ws.path('runs', tr, 'result.json')
+        if f.exists():
+            r = json.loads(f.read_text()); pf = r.get('per_frame') or {}
+            out['series'][k] = sorted([[int(a), b] for a, b in pf.items()])
+    return out
+
+
+@app.get('/api/episode/{eid}/probes')
+def probes_(eid: str):
+    ws = Workspace(eid); out = {}
+    for f in sorted(ws.path('probes').glob('*.json')) if ws.path('probes').exists() else []:
+        r = json.loads(f.read_text()); out[f.stem] = {k: r.get(k) for k in ('kind', 'summary', 'material', 'seconds', 't')}
+        out[f.stem]['images'] = [f'/api/episode/{eid}/file?path=probes/{p.name}' for p in sorted(ws.path('probes').glob(f'{f.stem}_*.png')) if p.stem.split(f.stem + '_')[-1] in ('hang', 'drape')]
+    return out
+
+
+@app.post('/api/episode/{eid}/run')
+def run(eid: str, body: dict = None):
+    body = body or {}
+    return agent.start(eid, extra=body.get('instructions', ''), model=body.get('model') or None)
+
+
+@app.post('/api/episode/{eid}/stop')
+def stop(eid: str):
+    return agent.stop(eid)
+
+
+@app.post('/api/batch')
+def batch(body: dict):
+    """Start the pipeline on several episodes at once."""
+    return {e: agent.start(e, extra=body.get('instructions', ''), model=body.get('model') or None) for e in body.get('episodes', [])}
+
+
+@app.get('/api/episode/{eid}/transcript')
+def transcript(eid: str, since: int = 0):
+    return agent.transcript(eid, since)
+
+
+@app.get('/api/episode/{eid}/file')
+def file(eid: str, path: str):
+    ws = Workspace(eid); p = (ws.dir / path).resolve()
+    if not str(p).startswith(str(ws.dir.resolve())) or not p.exists(): raise HTTPException(404)
+    return FileResponse(p)
+
+
+# ------------------------------------------------------------------ interactive viewer
+_SIMS = {}
+
+
+def _tuned_sim(eid: str, which: str = 'tuned', max_nodes: int = 1500):
+    from ..viewer.sim import InteractiveSim
+    ws = Workspace(eid); best = ws.state().get('best') or {}
+    trial = best.get(which)
+    if trial:
+        r = json.loads(ws.path('runs', trial, 'result.json').read_text()); spec, values = r['spec'], r.get('values', {})
+    else:   # no finished run yet: the newest built scene with its default values
+        scenes = sorted(ws.path('sim').glob('v_*/spec.json'), key=lambda p: p.stat().st_mtime)
+        scenes = [p for p in scenes if json.loads(p.read_text())['asset']['type'] != 'none']
+        if not scenes: raise HTTPException(404, 'no scene built yet')
+        spec, values = scenes[-1].parent.name[2:], {}
+    return InteractiveSim(ws.path('sim', f'v_{spec}'), values, max_nodes=max_nodes), {'spec': spec, 'values': values, 'trial': trial}
+
+
+@app.websocket('/ws/viewer/{eid}')
+async def viewer_ws(ws_: WebSocket, eid: str):
+    await ws_.accept()
+    q = ws_.query_params
+    try:
+        sim, meta = await asyncio.to_thread(_tuned_sim, eid, q.get('which', 'tuned'), int(q.get('max_nodes', 1500)))
+    except Exception as e:
+        await ws_.send_text(json.dumps({'type': 'error', 'error': str(e)})); await ws_.close(); return
+    spec = sim.spec
+    await ws_.send_text(json.dumps({'type': 'init', 'kind': sim.kind, 'tris': sim.tris.ravel().tolist(), 'n': int(len(sim.rest)),
+                                    'support': spec.get('support'), 'meta': meta, 'dt': sim.dt}))
+    stop = False
+
+    async def physics():
+        nonlocal stop
+        while not stop:
+            t0 = time.time()
+            await asyncio.to_thread(sim.step)
+            x = sim.positions().astype(np.float32)
+            await ws_.send_bytes(np.r_[np.float32(sim.t), x.ravel()].tobytes())
+            await asyncio.sleep(max(0.0, sim.dt - (time.time() - t0)))
+    task = asyncio.create_task(physics())
+    try:
+        while True:
+            m = json.loads(await ws_.receive_text()); t = m.get('type')
+            if t == 'grab': sim.set_grab(int(m['node']), m['target'], float(m.get('radius', 0.02)))
+            elif t == 'move': sim.move_grab(m['target'])
+            elif t == 'release': sim.release()
+            elif t == 'poke': sim.poke(int(m['node']), m['dir'], float(m.get('newtons', 2.0)), float(m.get('seconds', 0.15)))
+            elif t == 'pause': sim.paused = bool(m.get('value', True))
+            elif t == 'reset': await asyncio.to_thread(sim.reset)
+            elif t == 'gust': sim.set_gust(m.get('dir', [0, 0, 1]), float(m.get('newtons', 1.0)), float(m.get('seconds', 0.5)))
+            elif t == 'corner':
+                n = sim.corner_node(); await ws_.send_text(json.dumps({'type': 'corner', 'node': n}))
+            elif t == 'drag_params': sim.drag_k = float(m.get('k', sim.drag_k)); sim.drag_c = float(m.get('c', sim.drag_c))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        stop = True; task.cancel()
+
+
+def main():
+    ap = argparse.ArgumentParser(); ap.add_argument('--host', default='0.0.0.0'); ap.add_argument('--port', type=int, default=8765)
+    a = ap.parse_args()
+    import uvicorn, socket
+    print(f'droid2sim UI on {socket.gethostname()}:{a.port}  ->  ssh -N -L {a.port}:{socket.gethostname()}:{a.port} <login>  then http://localhost:{a.port}', flush=True)
+    uvicorn.run(app, host=a.host, port=a.port, log_level='warning')
+
+
+if __name__ == '__main__':
+    main()

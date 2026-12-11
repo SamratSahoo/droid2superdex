@@ -1,0 +1,19 @@
+{
+  "base": "@bots/arms/fr3_v2/fr3_v2.superdex_bot",
+  "modifications": [
+    {
+      "AttachBot": {
+        "enabled": true,
+        "joint": {
+          "name": "fr3_v2_to_2f_85",
+          "type": "Hard",
+          "parentLinkFromJoint": { "rotation": [0, 0, 0.70710678, 0.70710678], "translation": [0, 0, 0] }
+        },
+        "name": "2f_85",
+        "parentLinkName": "fr3_link8",
+        "path": "@bots/grippers/2f_85/2f_85.superdex_bot"
+      }
+    }
+  ],
+  "name": "fr3_v2_2f_85"
+}

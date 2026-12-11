@@ -1,0 +1,202 @@
+// droid2sim UI
+{
+const $ = (s, r = document) => r.querySelector(s);
+const api = (p, o) => fetch(p, o).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const STAGES = ['fetch', 'frames', 'segment', 'calibrate', 'build', 'baseline', 'tune', 'validate', 'render'];
+const fmt = (x, d = 3) => x == null || Number.isNaN(+x) ? '–' : (+x).toFixed(d);
+let current = null, poll = null, tsince = 0, selected = new Set(), tl = null, lastState = null;
+
+// ------------------------------------------------------------ search + batch
+$('#search-form').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('#q').value.trim(); if (!q) return;
+  $('#results-sec').hidden = false;
+  const box = $('#search-results'); box.innerHTML = '<p class="dim">Searching the DROID annotations…</p>';
+  let res = [];
+  try { res = await api(`/api/search?q=${encodeURIComponent(q)}&exclude=${encodeURIComponent($('#ex').value)}`); }
+  catch { box.innerHTML = '<p class="dim">Search failed. Is the server reachable?</p>'; return; }
+  box.innerHTML = res.length ? '' : '<p class="dim">No episodes match. Try fewer words.</p>';
+  for (const r of res) {
+    const d = document.createElement('div'); d.className = 'card pick';
+    d.innerHTML = `<input type="checkbox" aria-label="Select episode"><span><span class="t">${esc(r.instructions[0])}</span><span class="id">${esc(r.episode)}</span></span>`;
+    const cb = d.querySelector('input');
+    cb.onchange = () => { cb.checked ? selected.add(r.episode) : selected.delete(r.episode); updateSel(); };
+    d.querySelector('span').onclick = () => open(r.episode);
+    box.appendChild(d);
+  }
+};
+$('#close-results').onclick = () => { $('#results-sec').hidden = true; };
+function updateSel() {
+  $('#run-selected').disabled = !selected.size;
+  $('#sel-count').textContent = selected.size ? `${selected.size} selected` : 'Tick episodes to run several at once';
+}
+$('#run-selected').onclick = async () => {
+  if (!confirm(`Start the pipeline on ${selected.size} episode(s)? Each run uses your Claude Code session and Slurm CPU jobs.`)) return;
+  await api('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ episodes: [...selected] }) });
+  selected.clear(); updateSel(); loadWorkspaces();
+};
+
+// ------------------------------------------------------------ library
+async function loadWorkspaces() {
+  let eps = []; try { eps = await api('/api/episodes'); } catch { return; }
+  const box = $('#workspaces'); box.innerHTML = ''; $('#ws-count').textContent = eps.length ? `${eps.length}` : '';
+  if (!eps.length) box.innerHTML = '<p class="dim">No episodes yet. Search above to start one.</p>';
+  for (const e of eps) {
+    const b = document.createElement('button'); b.className = 'card' + (e.episode === current ? ' active' : '');
+    const pips = STAGES.map(k => `<i class="${esc(e.stages[k] || '')}"></i>`).join('');
+    const right = e.agent === 'running' ? '<span class="badge live">running</span>'
+      : (e.best && e.best.tuned_score != null ? `<span class="badge">IoU ${fmt(e.best.tuned_score, 2)}</span>` : '');
+    b.innerHTML = `<span class="t">${esc(e.instructions || 'DROID episode')}</span><span class="id">${esc(e.episode)}</span><span class="row"><span class="pips">${pips}</span>${right}</span>`;
+    b.onclick = () => open(e.episode); box.appendChild(b);
+  }
+}
+
+// ------------------------------------------------------------ episode
+async function open(eid) {
+  current = eid; tsince = 0; tl = null; lastState = null;
+  const det = $('#detail'); det.innerHTML = ''; det.appendChild($('#tpl-detail').content.cloneNode(true));
+  $('.ep-id', det).textContent = eid; $('.ep-title', det).textContent = 'Loading…';
+  $('.viewer', det).href = `/viewer/${encodeURIComponent(eid)}`;
+  $('.run', det).onclick = async () => {
+    const extra = prompt('Optional extra instructions for this run (leave empty for the standard playbook):', '');
+    if (extra === null) return;
+    await api(`/api/episode/${encodeURIComponent(eid)}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instructions: extra }) });
+    refresh();
+  };
+  $('.stop', det).onclick = async () => { if (confirm('Stop the agent? Jobs already on Slurm keep running.')) { await api(`/api/episode/${encodeURIComponent(eid)}/stop`, { method: 'POST' }); refresh(); } };
+  setupVideos(det);
+  clearInterval(poll); poll = setInterval(refresh, 6000);
+  await refresh(); loadTimeline(eid); loadProbes(eid); loadWorkspaces();
+  window.scrollTo(0, 0);
+}
+
+const vids = () => [...document.querySelectorAll('#detail video')];
+const lead = () => vids().find(v => v.src && v.duration) || null;
+function setupVideos(det) {
+  const btn = $('.play', det);
+  btn.onclick = () => { const L = lead(); if (!L) return; const play = L.paused; vids().forEach(v => { if (v.src) play ? v.play() : v.pause(); }); btn.textContent = play ? 'Pause' : 'Play'; };
+  const tick = () => { const L = lead(); if (L) { $('.clock', det).textContent = L.currentTime.toFixed(1) + ' s'; drawPlayhead(L.currentTime / L.duration); } requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  vids().forEach(v => v.onended = () => { btn.textContent = 'Play'; });
+}
+function seek(frac) {
+  vids().forEach(v => { if (v.src && v.duration) v.currentTime = Math.max(0, Math.min(v.duration - 0.01, frac * v.duration)); });
+}
+
+// ------------------------------------------------------------ timeline (per-frame IoU, phases, gripper, playhead)
+async function loadTimeline(eid) {
+  let d; try { d = await api(`/api/episode/${encodeURIComponent(eid)}/timeline`); } catch { return; }
+  if (eid !== current) return;
+  tl = d; const box = $('#detail .timeline'); if (!box) return;
+  box.onclick = e => { const r = box.getBoundingClientRect(); const M = 44; seek(Math.max(0, (e.clientX - r.left - M) / (r.width - M - 10))); };
+  const draw = () => drawTimeline(box);
+  new ResizeObserver(draw).observe(box); draw();
+}
+function drawTimeline(box) {
+  const W = box.clientWidth, H = box.clientHeight, ML = 44, MR = 10, MT = 22, MB = 22, n = tl && tl.n || 1;
+  const X = f => ML + (W - ML - MR) * f / Math.max(1, n - 1), Y = v => MT + (H - MT - MB) * (1 - v);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Silhouette IoU per frame">`;
+  const ph = (tl && tl.phases) || [];
+  ph.forEach(([name, a, b], i) => {
+    if (b <= a) return;
+    if (i % 2) s += `<rect x="${X(a)}" y="${MT}" width="${X(b) - X(a)}" height="${H - MT - MB}" fill="var(--zone)" opacity=".6"/>`;
+    s += `<text x="${X(a) + 4}" y="${MT - 7}">${esc(name)}</text>`;
+  });
+  const g = (tl && tl.gripper) || [];
+  if (g.length) { let d = ''; g.forEach((v, i) => { d += `${i ? 'L' : 'M'}${X(i).toFixed(1)},${(H - MB + 1 - 8 * Math.min(1, v)).toFixed(1)}`; }); s += `<path d="${d}" fill="none" stroke="var(--grey)" stroke-width="1.2" opacity=".8"/>`; }
+  for (const v of [0, .5, 1]) s += `<line x1="${ML}" x2="${W - MR}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${ML - 8}" y="${Y(v) + 4}" text-anchor="end">${v.toFixed(1)}</text>`;
+  const path = (pts, col, w) => pts.length ? `<path d="${pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]).toFixed(1) + ',' + Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linejoin="round"/>` : '';
+  const S = (tl && tl.series) || {};
+  s += path(S.untuned || [], 'var(--grey)', 2) + path(S.tuned || [], 'var(--cobalt-ink)', 2.6);
+  if (!S.tuned && !S.untuned) s += `<text x="${(W + ML) / 2}" y="${H / 2}" text-anchor="middle">Per-frame match appears here after the tuned and untuned runs</text>`;
+  if (tl && tl.t) { const T = tl.t[tl.t.length - 1]; for (let k = 0; k <= T; k += (W < 520 ? 10 : 5)) s += `<text x="${X(k / T * (n - 1))}" y="${H - 5}" text-anchor="middle">${k} s</text>`; }
+  s += `<line class="ph" x1="${ML}" x2="${ML}" y1="${MT - 2}" y2="${H - MB}" stroke="var(--ink)" stroke-width="1.5"/></svg>`;
+  box.innerHTML = s; box.dataset.ml = ML; box.dataset.mr = MR;
+}
+function drawPlayhead(frac) {
+  const box = $('#detail .timeline'); const ln = box && box.querySelector('line.ph'); if (!ln || !isFinite(frac)) return;
+  const W = box.clientWidth, x = 44 + (W - 54) * frac; ln.setAttribute('x1', x); ln.setAttribute('x2', x);
+}
+
+// ------------------------------------------------------------ probes
+async function loadProbes(eid) {
+  let d; try { d = await api(`/api/episode/${encodeURIComponent(eid)}/probes`); } catch { return; }
+  if (eid !== current) return;
+  const box = $('#detail .probes'); const keys = Object.keys(d);
+  if (!keys.length) { box.innerHTML = '<p class="dim">No probe results yet. Run probes on a tuned asset (MCP tool run_probes).</p>'; return; }
+  const bt = lastState && lastState.best && lastState.best.tuned;
+  const k = (bt && d[bt]) ? bt : (keys.find(x => /tuned|realistic/.test(x) && !/untuned/.test(x)) || keys[0]), p = d[k];
+  const prevKey = keys.find(x => x !== k && !/untuned/.test(x)), prev = prevKey ? Object.fromEntries((d[prevKey].summary || []).map(r => [r.key, r.value])) : {};
+  const rows = (p.summary || []).map(r => {
+    const pv = prev[r.key];
+    const vals = [r.lo, r.hi, r.value, pv].filter(v => v != null), lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.2 || 1, a = lo - pad, b = hi + pad;
+    const P = v => (100 * (v - a) / (b - a)).toFixed(1) + '%';
+    const before = pv == null || pv === r.value ? '' : `<span class="dot untuned" style="left:${P(pv)}" title="before: ${esc(pv)}"></span>`;
+    const dot = r.value == null ? '' : `<span class="dot ${r.ok ? 'ok' : 'bad'}" style="left:${P(r.value)}"></span>`;
+    return `<div class="row3"><span>${esc(r.label)}</span><span class="bar"><span class="axis"></span><span class="band" style="left:${P(r.lo)};width:calc(${P(r.hi)} - ${P(r.lo)})"></span>${before}${dot}</span>
+      <span class="v">${r.value == null ? '–' : esc(r.value)} <span class="dim">(${esc(r.lo)}–${esc(r.hi)})</span></span></div>`;
+  }).join('');
+  const nOk = (p.summary || []).filter(r => r.ok).length;
+  const imgs = (p.images || []).map(u => `<figure class="pimg"><img src="${esc(u)}" alt="probe result" loading="lazy"><figcaption>${esc(/hang/.test(u) ? 'Hung by a corner' : /drape/.test(u) ? 'Cusick drape' : 'Probe')}</figcaption></figure>`).join('');
+  box.innerHTML = rows + (imgs ? `<div class="pimgs">${imgs}</div>` : '') + `<p class="probe-note">${esc(k)}: ${nOk} of ${(p.summary || []).length} inside the real-fabric band (shaded)${prevKey ? `; grey dots show ${esc(prevKey)}` : ''}. Ranges are typical values for ${esc(p.kind)} fabrics, not exact targets.</p>`;
+}
+
+// ------------------------------------------------------------ refresh
+async function refresh() {
+  if (!current) return; const eid = current; let s;
+  try { s = await api(`/api/episode/${encodeURIComponent(eid)}`); } catch { return; }
+  if (eid !== current) return; const det = $('#detail'); lastState = s;
+  $('.ep-title', det).textContent = (s.instructions && s.instructions[0]) || 'DROID episode';
+  const lab = eid.split('+')[0], date = (eid.split('+')[2] || '').slice(0, 10);
+  $('.ep-info', det).textContent = [lab, date, s.n_frames ? `${s.n_frames} frames` : ''].filter(Boolean).join('  ·  ');
+  const running = s.agent && s.agent.status === 'running';
+  $('.run', det).disabled = running; $('.stop', det).disabled = !running; $('.run', det).textContent = running ? 'Running…' : 'Run pipeline';
+  $('.stages', det).innerHTML = STAGES.map(k => { const st = (s.stages[k] || {}).status || 'pending'; return `<li class="${esc(st)}" title="${esc(st)}"><i></i>${esc(k)}</li>`; }).join('');
+  for (const v of det.querySelectorAll('video')) {
+    const url = s.videos[v.dataset.key], fig = v.parentElement;
+    if (url && !v.src.endsWith(url)) { v.src = url; fig.querySelector('.none')?.remove(); }
+    if (!url && !fig.querySelector('.none')) fig.insertAdjacentHTML('beforeend', '<span class="none">Not rendered yet</span>');
+  }
+  const b = s.best || {}, fig = $('.figures', det);
+  if (b.tuned_score != null) {
+    const gain = b.tuned_score - (b.untuned_score ?? b.tuned_score);
+    const tr = (s.results || []).find(r => r.trial === b.tuned) || {}, val = tr.validation;
+    fig.innerHTML = `<div class="figure lead"><span class="k">Tuned match (IoU)</span><span class="fig-n">${fmt(b.tuned_score)}</span><span class="sub">occlusion-aware, whole episode</span></div>
+      <div class="figure"><span class="k">Untuned match</span><span class="fig-n">${fmt(b.untuned_score)}</span><span class="sub">same scene, naive material</span></div>
+      <div class="figure ${gain >= 0 ? 'ok' : 'bad'}"><span class="k">Gain from tuning</span><span class="fig-n">${gain >= 0 ? '+' : ''}${fmt(gain)}</span><span class="sub">tuned minus untuned</span></div>
+      <div class="figure ${val ? (val.valid ? 'ok' : 'bad') : ''}"><span class="k">Physical validity</span><span class="fig-n">${val ? (val.valid ? 'Pass' : 'Fail') : '–'}</span><span class="sub">${val ? `${val.bad_frames.length} bad of ${val.frames_checked} frames` : 'not checked yet'}</span></div>`;
+  } else fig.innerHTML = `<div class="figure"><span class="k">Status</span><span class="fig-n">${running ? 'Running' : 'Not tuned'}</span><span class="sub">${(s.results || []).length} trials scored so far</span></div>`;
+  const tp = b.tuned_phases || {}, up = b.untuned_phases || {};
+  $('.phases', det).innerHTML = Object.keys(tp).length ? Object.keys(tp).map(k => {
+    const t = tp[k], u = up[k], lo = Math.min(t, u ?? t), hi = Math.max(t, u ?? t), d = u == null ? null : t - u;
+    return `<div class="row3"><span>${esc(k)}</span><span class="bar"><span class="axis"></span>
+      ${u == null ? '' : `<span class="seg" style="left:${lo * 100}%;width:${(hi - lo) * 100}%"></span><span class="dot untuned" style="left:${u * 100}%"></span>`}
+      <span class="dot tuned" style="left:${t * 100}%"></span></span>
+      <span class="v">${fmt(t, 2)} ${d == null ? '' : `<span class="${d >= 0 ? 'gain' : 'loss'}">${d >= 0 ? '+' : ''}${fmt(d, 2)}</span>`}</span></div>`;
+  }).join('') : '<p class="dim">Appears once a tuned and an untuned run are rendered.</p>';
+  const best = b.tuned;
+  $('.trials tbody', det).innerHTML = (s.results || []).length ? (s.results || []).map(r => {
+    const v = r.validation ? (r.validation.valid ? '<span style="color:var(--ok)">pass</span>' : `<span style="color:var(--bad)">${r.validation.bad_frames.length} bad</span>`) : '';
+    const ph = Object.entries(r.phases || {}).map(([k, x]) => `${k} ${x}`).join(', ');
+    return `<tr class="${r.trial === best ? 'best' : ''}"><td class="mono" title="${esc(JSON.stringify(r.values || {}))}">${esc(r.trial)}</td><td class="num">${r.score != null ? fmt(r.score) : esc(r.status)}</td><td>${esc(ph)}</td><td>${v}</td></tr>`;
+  }).join('') : '<tr><td colspan="4" class="dim">No trials yet.</td></tr>';
+  $('.notes', det).innerHTML = (s.notes || []).slice(-30).reverse().map(n => `<li><span class="dim">${esc(new Date(n.t * 1000).toLocaleString())}</span> ${esc(n.text)}</li>`).join('');
+  $('.jobs tbody', det).innerHTML = (s.jobs || []).slice(-25).reverse().map(j => `<tr><td class="mono">${esc(j.name)}</td><td>${esc(j.kind)}</td><td>${esc(j.status)}</td><td class="mono">${esc(j.slurm || j.pid || '')}</td></tr>`).join('');
+  let ev = []; try { ev = await api(`/api/episode/${encodeURIComponent(eid)}/transcript?since=${tsince}`); } catch {}
+  const feed = $('.feed', det);
+  if (!tsince && !ev.length) feed.innerHTML = `<p class="none">${running ? 'Waiting for the agent…' : 'No agent run yet. Press Run pipeline to start one.'}</p>`;
+  for (const e of ev) {
+    if (!tsince) feed.innerHTML = '';
+    tsince = Math.max(tsince, e.n + 1); const p = document.createElement('div'); p.className = 'ev';
+    if (e.kind === 'text') p.textContent = e.text;
+    else if (e.kind === 'tool') { p.className += ' tool'; p.textContent = e.tool + '(' + JSON.stringify(e.input).slice(1, -1).slice(0, 220) + ')'; }
+    else if (e.kind === 'result') { p.className += ' res'; p.textContent = e.text; }
+    else if (e.kind === 'done') { p.className += ' done'; p.textContent = 'Finished. ' + e.text; }
+    feed.appendChild(p); feed.scrollTop = feed.scrollHeight;
+  }
+}
+
+loadWorkspaces(); setInterval(loadWorkspaces, 15000);
+const first = new URLSearchParams(location.search).get('episode'); if (first) open(first);
+}

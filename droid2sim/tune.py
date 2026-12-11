@@ -1,0 +1,98 @@
+"""Run the SuperDex asset tuner on a scene spec and sweep its tunables.
+
+A "trial" = one superdex_asset_tuner run of a built scene with some prefabOverrides values, scored with the
+occlusion-aware SAM IoU (score.py) and optionally checked for penetration. Trials run as Slurm jobs (CPU nodes,
+never iliad-hgx-1) or locally; each writes <episode>/runs/<trial>/result.json.
+"""
+import json, itertools, shutil, subprocess, time, math, random
+from pathlib import Path
+import numpy as np
+from . import config, jobs, scene as scene_mod
+from .workspace import Workspace
+
+
+def spec_path(ws: Workspace, name: str) -> Path:
+    return ws.path('params', f'{name}.json')
+
+
+def save_spec(ws: Workspace, spec: dict) -> Path:
+    p = spec_path(ws, spec['name']); p.write_text(json.dumps(spec, indent=1)); return p
+
+
+def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = None, duration: float = None,
+              validate=False, keep_rrd=False, stride=6) -> dict:
+    """Build (if needed) + run + score one trial in this process. Returns the result dict."""
+    from . import score, penetration
+    spec = json.loads(spec_path(ws, spec_name).read_text())
+    simdir = ws.path('sim', f'v_{spec_name}')
+    if not (simdir / 'replay.superdex_tuner').exists():
+        scene_mod.build(ws, spec)
+    tun = json.loads((simdir / 'tunables.json').read_text()); sets = []
+    for k, v in (values or {}).items():
+        sets += ['--set', f'prefabOverrides[{tun[k]["index"]}].value={v}']
+        if k == 'bend' and 'bend_beta' in tun:
+            sets += ['--set', f'prefabOverrides[{tun["bend_beta"]["index"]}].value={float(v) * tun["bend_beta"]["ratio"]}']
+    if duration: sets += ['--set', f'run.duration={duration}']
+    trial = trial or f'{spec_name}__' + '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))[:120]
+    tdir = ws.path('runs', trial)
+    if tdir.exists(): shutil.rmtree(tdir)
+    t0 = time.time()
+    out = subprocess.run([str(config.TUNER), 'run', str(simdir / 'replay.superdex_tuner'), *sets, '--out', str(ws.path('runs', '_raw')), '--tag', trial],
+                         capture_output=True, text=True)
+    try:
+        js = json.loads(out.stdout[out.stdout.find('{'):])
+    except Exception:
+        res = {'trial': trial, 'status': 'error', 'stderr': out.stderr[-2000:]}
+        tdir.mkdir(parents=True, exist_ok=True); (tdir / 'result.json').write_text(json.dumps(res, indent=1)); return res
+    raw = Path(js['runDir']); raw.rename(tdir)
+    res = {'trial': trial, 'spec': spec_name, 'values': values or {}, 'status': js['status'], 'sim_wall_s': round(time.time() - t0), 'run': str(tdir)}
+    if js['status'] == 'ok' and spec['asset']['type'] != 'none':
+        frames = list(range(0, ws.n_frames(), stride))
+        if duration: frames = [f for f in frames if ws.episode()['t'][f] + config.REPLAY_OFFSET_S < duration - 0.05]
+        m, per = score.score(ws, tdir, simdir, frames=frames)
+        res.update(score=round(m, 4), per_frame={int(k): round(v, 4) for k, v in per.items()}, phases=score.phases(ws, per))
+        if validate and score.is_deformable(simdir):
+            v = penetration.check(ws, tdir, simdir, frames=[f for f in range(ws.n_frames()) if not duration or ws.episode()['t'][f] + config.REPLAY_OFFSET_S < duration - 0.05])
+            res['validation'] = {k: v[k] for k in ('frames_checked', 'bad_frames', 'valid', 'summary')}
+        if not keep_rrd and not validate:
+            (tdir / 'sim.rrd').unlink(missing_ok=True)
+    (tdir / 'result.json').write_text(json.dumps(res, indent=1))
+    return res
+
+
+def submit_trial(ws: Workspace, spec_name: str, values: dict = None, where='slurm', duration=None, validate=False, keep_rrd=False, cpus=8) -> dict:
+    trial = f'{spec_name}__' + '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))[:120]
+    vals = json.dumps(values or {}).replace("'", '')
+    cmd = (f'cd {config.PKG.parent} && {config.PY} -m droid2sim.cli trial --episode {ws.eid} --spec {spec_name} '
+           f"--values '{vals}' --trial {trial}" + (f' --duration {duration}' if duration else '') + (' --validate' if validate else '') + (' --keep-rrd' if keep_rrd else ''))
+    return jobs.submit(ws, 'trial', cmd, trial, where=where, cpus=cpus)
+
+
+def grid(tunables: dict, axes: dict) -> list:
+    """axes: {name: [values]} -> list of value dicts (cartesian product)."""
+    keys = list(axes); return [dict(zip(keys, combo)) for combo in itertools.product(*[axes[k] for k in keys])]
+
+
+def around(tun: dict, names: list, best: dict = None, factor=3.0) -> dict:
+    """3-point axes around the current values: x/f, x, x*f (log params) or x -/+ 25 % of the range (linear)."""
+    axes = {}
+    for k in names:
+        t = tun[k]; x = (best or {}).get(k, t['value'])
+        if t.get('log'):
+            axes[k] = sorted({_clip(x / factor, t), _clip(x, t), _clip(x * factor, t)})
+        else:
+            d = 0.25 * (t['hi'] - t['lo']); axes[k] = sorted({_clip(x - d, t), _clip(x, t), _clip(x + d, t)})
+    return axes
+
+
+def _clip(x, t):
+    return float(f'{min(max(x, t["lo"]), t["hi"]):.4g}')
+
+
+def results(ws: Workspace, spec_name: str = None) -> list:
+    out = []
+    for f in sorted(ws.path('runs').glob('*/result.json')):
+        r = json.loads(f.read_text())
+        if spec_name and r.get('spec') != spec_name: continue
+        r.pop('per_frame', None); out.append(r)
+    return sorted(out, key=lambda r: -r.get('score', -1))

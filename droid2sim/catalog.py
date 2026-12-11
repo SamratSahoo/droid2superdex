@@ -1,0 +1,108 @@
+"""DROID episode catalog: search the language annotations, resolve raw folders on the public GCS bucket,
+download an episode and extract the replay signals + frames.
+
+Episode ids are DROID's annotation keys, e.g. 'REAL+4f8ca688+2023-07-11-14h-32m-01s'.
+"""
+import json, re, datetime, subprocess, urllib.request, urllib.parse
+from pathlib import Path
+import numpy as np
+from . import config
+from .workspace import Workspace
+
+ANN = config.CACHE / 'aggregated-annotations-030724.json'
+
+
+def annotations() -> dict:
+    if not ANN.exists():
+        ANN.parent.mkdir(parents=True, exist_ok=True); urllib.request.urlretrieve(config.ANNOTATIONS_URL, ANN)
+    return json.loads(ANN.read_text())
+
+
+def search(query: str, exclude: str = '', limit: int = 50, lab: str = '') -> list:
+    """Episodes whose instructions match every word/regex in `query` (case-insensitive) and none in `exclude`."""
+    a = annotations(); words = [w for w in query.split() if w]; ex = [w for w in exclude.split() if w]
+    out = []
+    for k, v in a.items():
+        if lab and not k.startswith(lab + '+'): continue
+        txt = ' | '.join(str(x).strip() for x in v.values())
+        if all(re.search(w, txt, re.I) for w in words) and not any(re.search(w, txt, re.I) for w in ex):
+            out.append({'episode': k, 'instructions': [str(x).strip() for x in v.values()]})
+            if len(out) >= limit: break
+    return out
+
+
+def raw_prefix(eid: str):
+    """GCS prefix of the raw episode folder (success, else failure) or None."""
+    lab, _, ts = eid.split('+'); d = datetime.datetime.strptime(ts, '%Y-%m-%d-%Hh-%Mm-%Ss')
+    folder = d.strftime('%a_%b_%d_%H:%M:%S_%Y')
+    for s in ('success', 'failure'):
+        pre = f'{config.DROID_PREFIX}/{lab}/{s}/{d:%Y-%m-%d}/{folder}/'
+        items = _list(pre)
+        if items: return pre, items
+    return None, []
+
+
+def _list(prefix):
+    u = f'{config.GCS}/storage/v1/b/gresearch/o?prefix=' + urllib.parse.quote(prefix)
+    return json.load(urllib.request.urlopen(u, timeout=60)).get('items', [])
+
+
+def describe(eid: str) -> dict:
+    pre, items = raw_prefix(eid)
+    files = {i['name'][len(pre):]: int(i['size']) for i in items} if pre else {}
+    return {'episode': eid, 'prefix': pre, 'instructions': list(annotations().get(eid, {}).values()), 'files': files}
+
+
+def fetch(eid: str) -> dict:
+    """Download trajectory.h5, metadata and the three mono MP4s into the workspace; write episode.json."""
+    ws = Workspace(eid); ws.stage('fetch', 'running')
+    pre, items = raw_prefix(eid)
+    if not pre:
+        ws.stage('fetch', 'failed', error='raw folder not found'); raise FileNotFoundError(eid)
+    want = [i['name'] for i in items if i['name'].endswith('trajectory.h5') or ('/metadata_' in i['name'] and i['name'].endswith('.json'))
+            or ('/MP4/' in i['name'] and i['name'].endswith('.mp4') and 'stereo' not in i['name'])]
+    for n in want:
+        rel = n[len(pre):]; dst = ws.path('raw', 'metadata.json' if '/metadata_' in '/' + rel else Path(rel).name)
+        if not dst.exists():
+            urllib.request.urlretrieve(f'{config.GCS}/gresearch/' + urllib.parse.quote(n), dst)
+    ep = extract_signals(ws.path('raw', 'trajectory.h5'))
+    ws.path('episode.json').write_text(json.dumps(ep))
+    ann = annotations().get(eid, {})
+    ws.update(lambda s: s.update(instructions=[str(x).strip() for x in ann.values()], success='/success/' in pre,
+                                 n_frames=len(ep['t']), duration=ep['t'][-1], cams=ws.cams()))
+    ws.stage('fetch', 'done', files=sorted(p.name for p in ws.path('raw').iterdir()))
+    return ws.state()
+
+
+def extract_signals(h5path) -> dict:
+    import h5py
+    f = h5py.File(h5path)
+    o = f['observation/robot_state']
+    ts = f['observation/timestamp/robot_state/robot_timestamp_seconds'][:] + 1e-9 * f['observation/timestamp/robot_state/robot_timestamp_nanos'][:]
+    cam = {k: f['observation/camera_extrinsics'][k][:].tolist() for k in f['observation/camera_extrinsics']}
+    return dict(q=o['joint_positions'][:].tolist(), g=o['gripper_position'][:].tolist(), t=(ts - ts[0]).tolist(),
+                cartesian=o['cartesian_position'][:].tolist(), cam_extrinsics=cam)
+
+
+def extract_frames(eid: str) -> dict:
+    """PNG frames for ext1 / ext2 / wrist (named 0001.png ...)."""
+    ws = Workspace(eid); ws.stage('frames', 'running'); counts = {}
+    for name, serial in ws.cams().items():
+        out = ws.path('frames', name); out.mkdir(exist_ok=True)
+        if not any(out.iterdir()):
+            subprocess.check_call(['ffmpeg', '-loglevel', 'error', '-y', '-i', str(ws.path('raw', f'{serial}.mp4')), str(out / '%04d.png')])
+        counts[name] = len(list(out.glob('*.png')))
+    ws.stage('frames', 'done', counts=counts)
+    return counts
+
+
+def contact_sheet(eid: str, cam='ext2', n=8, out=None) -> str:
+    """Grid of n evenly spaced frames (for the agent / UI to look at)."""
+    import cv2
+    ws = Workspace(eid); fr = sorted(ws.path('frames', cam).glob('*.png'))
+    idx = np.linspace(0, len(fr) - 1, n).astype(int); tiles = []
+    for i in idx:
+        im = cv2.resize(cv2.imread(str(fr[i])), (480, 270)); cv2.putText(im, str(i), (6, 24), 0, 0.8, (0, 0, 255), 2); tiles.append(im)
+    while len(tiles) % 4: tiles.append(np.zeros_like(tiles[0]))
+    img = np.vstack([np.hstack(tiles[k:k + 4]) for k in range(0, len(tiles), 4)])
+    out = out or ws.path('renders', f'sheet_{cam}.jpg'); cv2.imwrite(str(out), img); return str(out)

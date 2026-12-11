@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>droid2sim</title>
+<meta name="claude:search" content="Web app for turning DROID robot videos into tuned SuperDex simulation assets. Search episodes, start a pipeline run, watch the real and simulated videos side by side with a per-frame match timeline, and check realism probes. Laid out like an engineering datasheet with a cobalt title strip.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="strip">
+  <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>droid2sim</a>
+  <span class="tag">DROID video → tuned SuperDex asset</span>
+  <form id="search-form" class="search" role="search">
+    <input id="q" placeholder="Search DROID instructions, e.g. fold towel" autocomplete="off" aria-label="Search DROID episodes">
+    <input id="ex" placeholder="Exclude" aria-label="Exclude words">
+    <button type="submit">Search</button>
+  </form>
+</header>
+<div class="shell">
+  <aside class="rail">
+    <section id="results-sec" hidden>
+      <div class="rail-head"><h2>Search results</h2><button id="close-results" class="ghost" aria-label="Close results">Close</button></div>
+      <div id="search-results" class="lib"></div>
+      <div class="batch"><span id="sel-count">Tick episodes to run several at once</span><button id="run-selected" class="primary" disabled>Run selected</button></div>
+    </section>
+    <section>
+      <div class="rail-head"><h2>Episodes</h2><span id="ws-count" class="dim"></span></div>
+      <div id="workspaces" class="lib"></div>
+    </section>
+  </aside>
+  <main id="detail">
+    <div class="empty">
+      <h1>Pick an episode</h1>
+      <p>Search DROID on the top bar, open an episode and press <b>Run pipeline</b>. Claude Code downloads the episode, segments it with SAM 3, calibrates the cameras, builds a SuperDex asset, tunes it with the asset tuner on Slurm, checks every frame for penetration, and renders the comparison.</p>
+      <ol class="track demo"><li class="done"><i></i>fetch</li><li class="done"><i></i>segment</li><li class="done"><i></i>calibrate</li><li class="running"><i></i>tune</li><li><i></i>validate</li><li><i></i>render</li></ol>
+    </div>
+  </main>
+</div>
+
+<template id="tpl-detail">
+  <section class="head">
+    <div class="title">
+      <h1 class="ep-title"></h1>
+      <p class="ep-meta"><span class="ep-id mono"></span><span class="ep-info"></span></p>
+    </div>
+    <div class="actions">
+      <button class="run primary">Run pipeline</button>
+      <button class="stop">Stop</button>
+      <a class="viewer btn" target="_blank" rel="noopener">Open interactive asset</a>
+    </div>
+  </section>
+  <ol class="track stages"></ol>
+  <section class="bench">
+    <div class="quad">
+      <figure><video data-key="real_ext" muted playsinline preload="auto"></video><figcaption>Real · exterior camera</figcaption></figure>
+      <figure><video data-key="real_wrist" muted playsinline preload="auto"></video><figcaption>Real · wrist camera</figcaption></figure>
+      <figure><video data-key="sim_untuned" muted playsinline preload="auto"></video><figcaption>Sim · untuned asset</figcaption></figure>
+      <figure class="tuned"><video data-key="sim_tuned" muted playsinline preload="auto"></video><figcaption>Sim · tuned asset</figcaption></figure>
+    </div>
+    <div class="scrubber">
+      <div class="scrub-ctl">
+        <button class="play" aria-label="Play all videos">Play</button>
+        <span class="clock mono">0.0 s</span>
+        <span class="legend"><i class="sw tuned"></i>tuned <i class="sw untuned"></i>untuned <i class="sw grip"></i>gripper closed</span>
+      </div>
+      <div class="fig timeline" aria-label="Per-frame silhouette match, click to seek"></div>
+    </div>
+  </section>
+  <section class="figures"></section>
+  <section class="cols">
+    <div class="panel">
+      <h3>Match by phase</h3>
+      <p class="hint">Occlusion-aware silhouette IoU against the real object, untuned to tuned.</p>
+      <div class="phases"></div>
+    </div>
+    <div class="panel">
+      <h3>Realism probes</h3>
+      <p class="hint">Bench tests on the tuned material in SuperDex, against typical ranges for real fabric.</p>
+      <div class="probes"></div>
+    </div>
+  </section>
+  <section class="cols">
+    <div class="panel">
+      <h3>Trials</h3>
+      <div class="scroll"><table class="trials"><thead><tr><th>trial</th><th class="num">IoU</th><th>phases</th><th>valid</th></tr></thead><tbody></tbody></table></div>
+    </div>
+    <div class="panel">
+      <h3>Agent</h3>
+      <div class="feed" aria-live="polite"></div>
+      <details class="more"><summary>Notes and jobs</summary><ul class="notes"></ul><div class="scroll"><table class="jobs"><tbody></tbody></table></div></details>
+    </div>
+  </section>
+</template>
+<script src="/static/app.js"></script>
+</body>
+</html>

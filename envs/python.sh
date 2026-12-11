@@ -1,0 +1,23 @@
+#!/bin/bash
+# Node-local Python for droid2sim: builds /scr/$USER/droid2sim/<env> with uv on first use (NFS imports can take minutes),
+# then execs python. usage: python.sh d2s|sam [args...]
+set -e
+ENV=${1:-d2s}; shift || true
+HERE=$(cd "$(dirname "$0")" && pwd)
+LOCAL=${D2S_LOCAL:-/scr/$USER/droid2sim}
+UV=${UV:-$HOME/.local/bin/uv}
+export UV_CACHE_DIR=$LOCAL/uvcache UV_PYTHON_INSTALL_DIR=$LOCAL/uvpy
+V=$LOCAL/$ENV
+if [ ! -x "$V/bin/python" ] || [ "$HERE/requirements-$ENV.txt" -nt "$V/.ok" ]; then
+  mkdir -p "$LOCAL"; exec 9>"$LOCAL/.$ENV.lock"; flock 9
+  if [ ! -x "$V/bin/python" ] || [ "$HERE/requirements-$ENV.txt" -nt "$V/.ok" ]; then
+    "$UV" venv -q -p 3.12 "$V" && "$UV" pip install -q -p "$V/bin/python" -r "$HERE/requirements-$ENV.txt" && touch "$V/.ok"
+    if [ "$ENV" = d2s ]; then   # SuperDex physics python bindings from the repo venv (for the interactive viewer)
+      SP=$("$V/bin/python" -c 'import site; print(site.getsitepackages()[0])'); mkdir -p "$LOCAL/superdex_link"
+      ln -sfn "${D2S_REPO:-/iliad2/u/samrat/meta/project_superdex}/.venv/lib/python3.12/site-packages/superdex" "$LOCAL/superdex_link/superdex"
+      echo "$LOCAL/superdex_link" > "$SP/superdex_repo.pth"
+    fi
+  fi
+fi
+export PYTHONPATH="$HERE/..${PYTHONPATH:+:$PYTHONPATH}"
+exec "$V/bin/python" "$@"
