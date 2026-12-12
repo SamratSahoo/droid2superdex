@@ -101,19 +101,25 @@ def _clip(x, t):
 
 
 def realism(ws: Workspace, r: dict):
-    """Cached realism-probe result for a trial's material, or None if that material has not been probed."""
-    from . import probes
+    """Realism for a trial's assets as built with its values: the mean probe penalty over the assets that have
+    reference ranges (cloth: textile bench; others: probes_any). None until every such asset has been probed.
+    A single cloth asset gives exactly its own penalty, as before."""
+    from . import probes, probes_any as PA
     simdir = ws.path('sim', f'v_{r.get("spec")}')
     if not (simdir / 'spec.json').exists(): return None
     spec = json.loads((simdir / 'spec.json').read_text()); found = []
-    for asset, _, _ in scene_mod.cloth_assets(spec, r.get('values')):   # multi-asset: every cloth asset must be probed
-        name, p = probes.cached(ws.path('probes'), probes.material_key(simdir, r.get('values'), asset=asset))
+    for asset, kind in PA.scene_assets(spec):
+        try: key = PA.key_for(simdir, asset, kind, r.get('values'))
+        except Exception: return None
+        name, p = probes.cached(ws.path('probes'), key)
         if not p: return None
-        found.append((name, p))
-    if not found: return None
-    pen = round(sum(p.get('penalty', probes.penalty(p['summary'])) for _, p in found), 3)
-    return {'probe': found[0][0] if len(found) == 1 else ', '.join(n for n, _ in found), 'penalty': pen,
-            'in_band': sum(bool(x['ok']) for _, p in found for x in p['summary']), 'n': sum(len(p['summary']) for _, p in found)}
+        found.append((asset, name, p))
+    banded = [(a, n, p) for a, n, p in found if any(x.get('lo') is not None for x in p['summary'])]
+    if not banded: return None
+    pen = round(sum(p.get('penalty', probes.penalty(p['summary'])) for _, _, p in banded) / len(banded), 3)
+    rows = [x for _, _, p in banded for x in p['summary'] if x.get('lo') is not None]
+    return {'probe': banded[0][1] if len(banded) == 1 else ', '.join(n for _, n, _ in banded), 'penalty': pen,
+            'in_band': sum(bool(x['ok']) for x in rows), 'n': len(rows), 'assets': [a for a, _, _ in banded]}
 
 
 def results(ws: Workspace, spec_name: str = None) -> list:

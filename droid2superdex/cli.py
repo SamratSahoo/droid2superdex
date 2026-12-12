@@ -45,7 +45,7 @@ def main(argv=None):
     x = sub.add_parser('render'); x.add_argument('episode'); x.add_argument('--untuned', required=True); x.add_argument('--tuned', required=True)
     x = sub.add_parser('probe'); x.add_argument('episode'); x.add_argument('--trial', required=True); x.add_argument('--values', default=None)
     x.add_argument('--name', default=None); x.add_argument('--which', default='cantilever,stretch,drape,slide,hang')
-    x.add_argument('--asset', default=None, help='cloth asset to probe in a multi-asset scene')
+    x.add_argument('--asset', default=None, help='asset to probe in a multi-asset scene (default: every asset)')
     a = ap.parse_args(argv)
     ep = getattr(a, 'episode', None) or getattr(a, 'ep2', None)
 
@@ -108,14 +108,24 @@ def main(argv=None):
     if a.cmd == 'probe':
         from . import probes
         r = json.loads(ws.path('runs', a.trial, 'result.json').read_text()); vals = json.loads(a.values) if a.values else r.get('values', {})
-        out = probes.run_all(ws.path('sim', f'v_{r["spec"]}'), vals, which=tuple(a.which.split(',')), asset=a.asset)
-        name = a.name or a.trial; ws.path('probes').mkdir(exist_ok=True)
-        for k in ('hang', 'drape'):
-            if k in out and 'nodes' in out[k]:
-                probes.render_png(out[k]['nodes'], out[k]['tris'], ws.path('probes', f'{name}_{k}.png'), 'side' if k == 'hang' else 'iso')
-                out[k] = {kk: vv for kk, vv in out[k].items() if kk not in ('nodes', 'tris')}
-        ws.path('probes', f'{name}.json').write_text(json.dumps(out, default=float, indent=1))
-        return _p({'name': name, 'summary': out['summary'], 'seconds': out['seconds']})
+        from . import probes_any as PA
+        simdir = ws.path('sim', f'v_{r["spec"]}'); spec = json.loads((simdir / 'spec.json').read_text())
+        todo = [(x, k) for x, k in PA.scene_assets(spec) if a.asset in (None, x)]
+        if not todo: return _p({'error': f'no asset {a.asset!r} in this scene'})
+        base = a.name or a.trial; ws.path('probes').mkdir(exist_ok=True); done = []
+        for asset, kind in todo:   # one result file per asset; names keep the old form for a single asset
+            name = base if len(PA.scene_assets(spec)) == 1 else f'{base}__{asset}'
+            if kind == 'cloth':
+                out = probes.run_all(simdir, vals, which=tuple(a.which.split(',')), asset=None if asset == 'obj' else asset)
+                for k in ('hang', 'drape'):
+                    if k in out and 'nodes' in out[k]:
+                        probes.render_png(out[k]['nodes'], out[k]['tris'], ws.path('probes', f'{name}_{k}.png'), 'side' if k == 'hang' else 'iso')
+                        out[k] = {kk: vv for kk, vv in out[k].items() if kk not in ('nodes', 'tris')}
+            else:
+                out = PA.run_asset(simdir, asset, vals)
+            out['asset'] = asset; ws.path('probes', f'{name}.json').write_text(json.dumps(out, default=float, indent=1))
+            done.append({'name': name, 'asset': asset, 'penalty': out.get('penalty'), 'summary': out['summary'], 'seconds': out['seconds']})
+        return _p(done[0] if len(done) == 1 else done)
     if a.cmd == 'render':
         from . import render
         u = json.loads(ws.path('runs', a.untuned, 'result.json').read_text()); t = json.loads(ws.path('runs', a.tuned, 'result.json').read_text())

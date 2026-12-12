@@ -43,7 +43,7 @@ def _out_of_band(v, lo, hi):
 
 
 def penalty(summary) -> float:
-    return round(sum(_out_of_band(r.get('value'), r['lo'], r['hi']) for r in summary), 3)
+    return round(sum(_out_of_band(r.get('value'), r['lo'], r['hi']) for r in summary if r.get('lo') is not None and r.get('hi') is not None), 3)   # rows without a range carry no penalty
 
 
 def _cloth(simdir, values, asset):
@@ -71,7 +71,7 @@ def _kind(spec):
 
 def _key(m, support_mu, kind):
     d = {k: float(f'{float(m[k]):.6g}') for k in ('mu_m', 'lam', 'bend', 'bend_ratio', 'area_density', 'damping', 'mu')}
-    d['support_mu'] = float(f'{float(support_mu):.6g}'); d['kind'] = kind
+    d['support_mu'] = float(f'{float(support_mu):.3g}'); d['kind'] = kind   # 3 s.f.: older results only keep it via a rounded pair mu
     return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:12]
 
 

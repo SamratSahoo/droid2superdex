@@ -225,22 +225,30 @@ async function loadProbes(eid) {
   const box = $('#detail .probes'); const keys = Object.keys(d).filter(x => !x.startsWith('_'));
   if (!keys.length) { box.innerHTML = '<p class="dim">No probe results yet. Run probes on a tuned asset (MCP tool run_probes).</p>'; return; }
   const bt = lastState && lastState.best && lastState.best.tuned;
-  // the server matches probe files to the best trials by material, so the panel shows what the tuned asset really is
-  const k = d._tuned || ((bt && d[bt]) ? bt : (keys.find(x => /tuned|realistic/.test(x) && !/untuned/.test(x)) || keys[0])), p = d[k];
-  if (!d._tuned && bt) box.dataset.stale = '1'; else delete box.dataset.stale;
-  const prevKey = d._untuned && d._untuned !== k ? d._untuned : null, prev = prevKey ? Object.fromEntries((d[prevKey].summary || []).map(r => [r.key, r.value])) : {};
-  const rows = (p.summary || []).map(r => {
-    const pv = prev[r.key];
-    const vals = [r.lo, r.hi, r.value, pv].filter(v => v != null), lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.2 || 1, a = lo - pad, b = hi + pad;
-    const P = v => (100 * (v - a) / (b - a)).toFixed(1) + '%';
-    const before = pv == null || pv === r.value ? '' : `<span class="dot untuned" style="left:${P(pv)}" title="before: ${esc(pv)}"></span>`;
-    const dot = r.value == null ? '' : `<span class="dot ${r.ok ? 'ok' : 'bad'}" style="left:${P(r.value)}"></span>`;
-    return `<div class="row3"><span>${esc(r.label)}</span><span class="bar"><span class="axis"></span><span class="band" style="left:${P(r.lo)};width:calc(${P(r.hi)} - ${P(r.lo)})"></span>${before}${dot}</span>
-      <span class="v">${r.value == null ? '–' : esc(r.value)} <span class="dim">(${esc(r.lo)}–${esc(r.hi)})</span></span></div>`;
-  }).join('');
-  const nOk = (p.summary || []).filter(r => r.ok).length;
-  const imgs = (p.images || []).map(u => `<figure class="pimg"><img src="${esc(u)}" alt="probe result" loading="lazy"><figcaption>${esc(/hang/.test(u) ? 'Hung by a corner' : /drape/.test(u) ? 'Cusick drape' : 'Probe')}</figcaption></figure>`).join('');
-  box.innerHTML = rows + (imgs ? `<div class="pimgs">${imgs}</div>` : '') + `<p class="probe-note">${esc(k)}: ${nOk} of ${(p.summary || []).length} inside the real-fabric band (shaded)${prevKey ? `; grey dots show the untuned material (${esc(prevKey)})` : ''}. Ranges are typical values for ${esc(p.kind)} fabrics, not exact targets.${box.dataset.stale ? ' <b>Not yet probed for the current tuned material; showing the closest saved run.</b>' : ''}</p>`;
+  // the server matches probe results to the best trials by material: one result per asset with reference ranges
+  let names = d._tuned || [(bt && d[bt]) ? bt : (keys.find(x => /tuned|realistic/.test(x) && !/untuned/.test(x)) || keys[0])];
+  if (!Array.isArray(names)) names = [names];
+  const stale = !d._tuned && bt;
+  const before = {}; for (const n of (d._untuned || [])) { const q = d[n]; if (q) before[q.asset || 'obj'] = Object.fromEntries((q.summary || []).map(r => [r.key, r.value])); }
+  const section = name => {
+    const p = d[name]; if (!p) return '';
+    const prev = before[p.asset || 'obj'] || {}, cloth = !p.type && p.kind && /towel|tshirt/.test(p.kind);
+    const rows = (p.summary || []).map(r => {
+      const pv = prev[r.key] !== r.value ? prev[r.key] : null, banded = r.lo != null && r.hi != null;
+      const vals = [r.lo, r.hi, r.value, pv].filter(v => v != null && typeof v === 'number'), lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.2 || 1, a = lo - pad, b = hi + pad;
+      const P = v => (100 * (v - a) / (b - a)).toFixed(1) + '%';
+      const bar = !vals.length ? '<span class="bar"></span>' : `<span class="bar"><span class="axis"></span>${banded ? `<span class="band" style="left:${P(r.lo)};width:calc(${P(r.hi)} - ${P(r.lo)})"></span>` : ''}${pv == null ? '' : `<span class="dot untuned" style="left:${P(pv)}" title="untuned: ${esc(pv)}"></span>`}${r.value == null ? '' : `<span class="dot ${!banded ? 'tuned' : r.ok ? 'ok' : 'bad'}" style="left:${P(r.value)}"></span>`}</span>`;
+      const rng = banded ? ` <span class="dim">(${esc(r.lo)}–${esc(r.hi)}${r.assumed && !cloth ? ', assumed' : ''})</span>` : ' <span class="dim">(no range)</span>';
+      return `<div class="row3" title="${esc(r.error || '')}"><span>${esc(r.label)}</span>${bar}<span class="v">${r.value == null ? (r.error ? 'error' : '–') : esc(r.value)}${rng}</span></div>`;
+    }).join('');
+    const banded = (p.summary || []).filter(r => r.lo != null), nOk = banded.filter(r => r.ok).length;
+    const imgs = (p.images || []).map(u => `<figure class="pimg"><img src="${esc(u)}" alt="probe result" loading="lazy"><figcaption>${esc(/hang/.test(u) ? 'Hung by a corner' : /drape/.test(u) ? 'Cusick drape' : 'Probe')}</figcaption></figure>`).join('');
+    const head = names.length > 1 || p.type ? `<h4 class="probe-asset">${esc(p.asset || '')} <span class="dim">${esc(p.kind || p.type || '')}</span></h4>` : '';
+    return head + rows + (imgs ? `<div class="pimgs">${imgs}</div>` : '') +
+      `<p class="probe-note">${esc(name)}: ${nOk} of ${banded.length} inside the reference range (shaded)${Object.keys(prev).length ? '; grey dots show the untuned asset' : ''}. ` +
+      (cloth ? `Ranges are typical values for ${esc(p.kind)} fabrics, not exact targets.` : 'Ranges marked assumed are priors for this kind of object, not measurements.') + '</p>';
+  };
+  box.innerHTML = names.map(section).join('') + (stale ? '<p class="probe-note"><b>Not yet probed for the current tuned material; showing the closest saved run.</b></p>' : '');
 }
 
 // ------------------------------------------------------------ refresh

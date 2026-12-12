@@ -163,7 +163,8 @@ figure .none { position: absolute; inset: 0; display: grid; place-items: center;
 .row3 { display: grid; grid-template-columns: minmax(7em, 9em) minmax(0, 1fr) 7.5em; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(42, 47, 58, 0.6); }
 .row3:last-child { border-bottom: 0; }
 .row3 > span:first-child { color: var(--text-2); }
-.probes .row3 { grid-template-columns: minmax(9em, 12em) minmax(0, 1fr) 8.5em; }
+.probes .row3 { grid-template-columns: minmax(9em, 13em) minmax(4em, 1fr) minmax(8.5em, max-content); }
+.probes .row3 .v { white-space: normal; }
 .row3 .v { text-align: right; font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 .bar { position: relative; height: 18px; }
 .bar .axis { position: absolute; left: 0; right: 0; top: 8px; height: 2px; background: var(--line); border-radius: 1px; }
@@ -254,3 +255,5 @@ button.copy-err { margin-left: 6px; }
 .pv-strips figure.pv a { display: block; }
 .pv-strips img { display: block; width: 100%; height: auto; }
 .pv-strips figcaption { position: static; display: block; background: none; padding: 6px 8px; }
+.probe-asset { margin: 12px 0 2px; font-size: 12px; color: var(--text); }
+.probe-asset:first-child { margin-top: 0; }
