@@ -1,0 +1,4 @@
+# Overrides applied on top of requirements-d2s.txt (uv pip install --override).
+# pyrender pins PyOpenGL==3.1.0, which lacks OSMesaCreateContextAttribs: software rendering on CPU-only nodes needs >= 3.1.5.
+# EGL (GPU) rendering is unchanged with 3.1.7.
+pyopengl==3.1.7
