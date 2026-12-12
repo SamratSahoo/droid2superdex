@@ -28,12 +28,10 @@ class InteractiveSim:
         _init()
         self.simdir = Path(simdir); self.values = values or {}; self.dt = dt
         self.spec = json.loads((self.simdir / 'spec.json').read_text())
-        if 'assets' in self.spec:
-            raise ValueError(f"{self.simdir.name} has several assets ({', '.join(a['name'] for a in self.spec['assets'])}); "
-                             'the interactive viewer supports single-asset scenes for now. Open it in SuperDex Studio instead.')
+        self.multi = 'assets' in self.spec
         self.lock = threading.Lock(); self.grab = None; self.pokes = []; self.paused = False; self.gust = None; self.pin = None
         self.drag_k, self.drag_c = 40.0, 0.6        # N/m and N s/m per grabbed node (scaled by the grab size)
-        self.objdir = self._coarse(max_nodes)
+        self.objdir = self.simdir / 'obj' if self.multi else self._coarse(max_nodes)
         self.build()
 
     def _coarse(self, max_nodes):
@@ -49,6 +47,11 @@ class InteractiveSim:
 
     # ------------------------------------------------------------------ scene
     def build(self):
+        self._new_scene()
+        if self.multi: return self._build_multi()
+        self._build_single()
+
+    def _new_scene(self):
         self.scene = sdp.create_scene('droid2superdex viewer')
         self.scene.set_gravity([0.0, 0.0, -9.81])   # Mochi defaults to Y-up; DROID / SuperDex scenes here are Z-up
         sp = self.scene.get_solver_params(); sp.non_linear_solver.max_iter = 2
@@ -67,6 +70,8 @@ class InteractiveSim:
                       collider_type=sdp.ColliderType.SDF)   # BOX assumes a shape centred on its origin; the table's top is at the origin
             if c is not None: c.coulomb_friction_coefficient = s.get('mu', 1.25); kw['contact'] = c
             self.support = self.scene.create_rigid_actor(**kw)
+
+    def _build_single(self):
         task = json.loads((self.simdir / 'replay.superdex_task').read_text())['resetState'][0]['parentFromSpawn']
         q = task['rotation']; self.pose = sdp.TransformRT(rotation=q, translation=task['translation'])
         pre = json.loads((self.objdir / 'obj.mochi_prefab').read_text())['actors']
@@ -108,12 +113,100 @@ class InteractiveSim:
         self.t = 0.0
         self.scene.step(0.0)   # queries are filled after a step (zero-length is fine)
 
+    def _build_multi(self):
+        """Several assets: the built prefab (all assets, their constraints) loaded by SuperDex itself, with the trial's
+        values applied through the tuner's override paths. The client gets one combined mesh: cloth surfaces, cable
+        tubes and rigid-body surfaces, in that order of the prefab's actors."""
+        from ..rrd import mesh_nodes, tube
+        pre = json.loads((self.objdir / 'obj.mochi_prefab').read_text())
+        tun = json.loads((self.simdir / 'tunables.json').read_text())
+        for k, v in self.values.items():
+            if k in tun: _set_path(pre, tun[k]['path'], [float(v)] * 2 if tun[k].get('vec2') else float(v))
+            for k2, t2 in tun.items():
+                if t2.get('follows') == k and k2 not in self.values:
+                    _set_path(pre, t2['path'], [float(v) * t2['ratio']] * 2 if t2.get('vec2') else float(v) * t2['ratio'])
+            beta = k[:-len('bend')] + 'bend_beta' if k.endswith('bend') else None
+            if beta in tun and beta not in self.values: _set_path(pre, tun[beta]['path'], float(v) * tun[beta]['ratio'])
+        prefab = sdp.prefab.load_from_json_string(json.dumps(pre), str(self.objdir))
+        pp = sdp.prefab.PrefabParams(); pp.name = 'obj'
+        res = sdp.prefab.add_to_scene(prefab, self.scene, pp)
+        by_name = {a['name']: (kind, a) for kind, lst in pre['actors'].items() for a in lst}
+        self.parts, tris, start = [], [], 0
+        for actor in res.actors:
+            name = actor.get_name().split('/', 1)[-1]; kind, a = by_name[name]
+            if kind == 'shell':
+                mj = json.loads((self.objdir / a['shape'][2:]).read_text()); rest = mesh_nodes(mj)
+                t = np.asarray(mj['connectivity'], np.int32).reshape(-1, 3); actor.register_query(sdp.QueryType.NODE_POSITIONS)
+                part = dict(kind='shell', rest=rest, nv=len(rest))
+            elif kind == 'rod':
+                rest = mesh_nodes(json.loads((self.objdir / a['shape'][2:]).read_text()))
+                radius = (a.get('pointCloudCollider') or {}).get('radius', 0.002); _, t = tube(rest, radius)
+                part = dict(kind='rod', rest=rest, radius=radius, nv=len(rest) * 8, sides=8)
+            elif kind == 'rigid':
+                mj = json.loads((self.objdir / a['shape'][2:]).read_text()); rest = mesh_nodes(mj)
+                m = mj.get('mesh', mj); el = np.asarray(m['connectivity']).reshape(-1, m.get('nodesPerElement', m.get('element_size', 4)))
+                t = _tet_surface(el) if el.shape[1] == 4 else el.astype(np.int32)
+                part = dict(kind='rigid', rest=rest, nv=len(rest))
+            else:
+                raise NotImplementedError(f'interactive viewer: {kind} actors in multi-asset scenes are not supported yet (use SuperDex Studio)')
+            part.update(actor=actor, name=name, start=start); self.parts.append(part); tris.append(t + start); start += part['nv']
+        self.kind = '+'.join(f"{p['name']} ({p['kind']})" for p in self.parts)
+        self.tris = np.concatenate(tris).astype(np.int32); self.rest = np.zeros((start, 3))
+        self.t = 0.0; self.scene.step(0.0); self._prev = self.positions()
+
+    def _part_positions(self, p):
+        from scipy.spatial.transform import Rotation as R
+        a = p['actor']; T = a.get_root_transform()
+        rot = R.from_quat(list(T.rotation)); tr = np.asarray(list(T.translation))
+        if p['kind'] == 'shell':
+            x = np.asarray(a.get_node_positions_local(), float).reshape(-1, 3)
+            return rot.apply(x) + tr if a.has_root_transform() else x
+        if p['kind'] == 'rod':
+            from ..rrd import tube
+            n = len(p['rest']); d = np.zeros(3 * n, np.float32); ax = np.zeros(3 * (n - 1), np.float32); a.get_rod_pose(d, ax)
+            c = rot.apply(p['rest'] + d.reshape(-1, 3)) + tr; p['centre'] = c
+            return tube(c, p['radius'], p['sides'])[0]
+        return rot.apply(p['rest']) + tr
+
+    def _locate(self, v):
+        """Combined vertex index -> (part, local node index)."""
+        for p in self.parts:
+            if p['start'] <= v < p['start'] + p['nv']:
+                k = v - p['start']; return p, (k // p['sides'] if p['kind'] == 'rod' else k)
+        raise IndexError(v)
+
+    def _multi_forces(self):
+        """{part index: {local node: force}} from gust, grab and pokes (velocity from the last two frames)."""
+        x = self.positions(); v = (x - self._prev) / self.dt; self._prev = x
+        F = {}
+        def add(p, node, f):
+            i = self.parts.index(p); F.setdefault(i, {}); F[i][node] = F[i].get(node, 0) + f
+        if self.gust and self.t < self.gust['until']:
+            for p in self.parts:
+                nodes = range(len(p['rest'])) if p['kind'] != 'rigid' else [0]
+                for nd in nodes: add(p, nd, self.gust['f'] / len(nodes))
+        elif self.gust: self.gust = None
+        if self.grab is not None:
+            g = self.grab; f = self.drag_k * (g['target'] - x[g['anchor']]) - self.drag_c * v[g['anchor']]
+            p, nd = self._locate(g['anchor'])
+            if p['kind'] == 'shell':   # spread over the grabbed patch, as for a single cloth
+                nodes = g['nodes']; f = f / max(1, len(nodes)) * min(len(nodes), 12)
+                for k in nodes: add(p, int(k), f)
+            else: add(p, nd, f)
+        live = []
+        for pk in self.pokes:
+            if self.t < pk['until']:
+                live.append(pk); p, nd = self._locate(pk['node']); add(p, nd, pk['dir'] * pk['N'])
+        self.pokes = live
+        return F
+
     def reset(self):
         with self.lock:
             self.grab = None; self.pokes = []; self.build()
 
     # ------------------------------------------------------------------ state
     def positions(self) -> np.ndarray:
+        if self.multi: return np.concatenate([self._part_positions(p) for p in self.parts])
         if self.kind == 'shell':
             x = np.asarray(self.obj.get_node_positions_local(), float).reshape(-1, 3)
             T = self.obj.get_root_transform()
@@ -130,7 +223,13 @@ class InteractiveSim:
     # ------------------------------------------------------------------ interaction
     def set_grab(self, node: int, target, radius=0.02):
         with self.lock:
-            x = self.positions(); d = np.linalg.norm(x - x[node], axis=1)
+            x = self.positions()
+            if self.multi:
+                p, nd = self._locate(node)
+                nodes = (np.nonzero(np.linalg.norm(x[p['start']:p['start'] + p['nv']] - x[node], axis=1) <= radius)[0]
+                         if p['kind'] == 'shell' else np.array([nd]))
+                self.grab = {'nodes': nodes, 'anchor': node, 'target': np.asarray(target, float)}; return
+            d = np.linalg.norm(x - x[node], axis=1)
             nodes = np.nonzero(d <= radius)[0] if self.kind == 'shell' else np.array([node])
             self.grab = {'nodes': nodes, 'anchor': node, 'target': np.asarray(target, float), 'offset': x[nodes] - x[node]}
 
@@ -141,7 +240,9 @@ class InteractiveSim:
     def release(self):
         with self.lock:
             self.grab = None
-            if self.kind == 'shell': self.obj.clear_external_forces()
+            if self.multi:
+                for p in self.parts: p['actor'].clear_external_forces()
+            elif self.kind == 'shell': self.obj.clear_external_forces()
 
     def poke(self, node: int, direction, newtons=2.0, seconds=0.15, radius=0.02):
         with self.lock:
@@ -179,6 +280,17 @@ class InteractiveSim:
     def step(self):
         with self.lock:
             if self.paused: return
+            if self.multi:
+                F = self._multi_forces()
+                for i, p in enumerate(self.parts):
+                    a, f = p['actor'], F.get(i)
+                    if not f: a.clear_external_forces(); continue
+                    if p['kind'] == 'rigid':
+                        a.set_external_forces_on_dofs([0, 1, 2], np.sum(list(f.values()), axis=0).tolist()); continue
+                    per = 4 if p['kind'] == 'rod' else 3      # rod DOFs are interleaved x, y, z, twist per node
+                    idx = np.array(sorted(f)); dofs = (idx[:, None] * per + np.arange(3)).ravel()
+                    a.set_external_forces_on_dofs(dofs.tolist(), np.concatenate([f[k] for k in idx]).tolist())
+                self.scene.step(self.dt); self.t += self.dt; return
             F = self._forces()
             if self.kind == 'shell':
                 if F:
@@ -192,6 +304,21 @@ class InteractiveSim:
                 else:
                     self.obj.clear_external_forces()
             self.scene.step(self.dt); self.t += self.dt
+
+
+def _set_path(doc, path, value):
+    """Set a tuner-style override path ('actors.rod[name=cable].material.flexuralStiffness') in a prefab dict."""
+    import re
+    node = doc; parts = path.split('.')
+    for i, part in enumerate(parts):
+        m = re.fullmatch(r'(\w+)\[name=([^\]]+)\]', part)
+        last = i == len(parts) - 1
+        if m:
+            node = next(x for x in node[m.group(1)] if x.get('name') == m.group(2))
+        elif last:
+            node[part] = value
+        else:
+            node = node.setdefault(part, {})
 
 
 def _tet_surface(tets):
