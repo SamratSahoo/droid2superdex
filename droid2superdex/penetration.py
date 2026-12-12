@@ -100,13 +100,57 @@ def check(ws: Workspace, run, simdir, frames=None):
         else:
             tris, _, V = load_surface(str(run / 'sim.rrd'), d['entity'], t[frames], mesh=mj, node_rest=nodes); surfaces.append((tris, V))
     df = pd.read_csv(run / 'signals.csv'); rows = []
+    bodies = rigid_bodies(simdir, df)
+    zero = dict(self_intersections=0, nodes_in_robot=0, max_robot_depth_mm=0.0, finger_edges_through_cloth=0, nodes_below_support=0)
     for n, i in enumerate(frames):
         per = [_check_surface(v[n], tris, df, t[i], sup) for tris, v in surfaces if n in v]
-        if not per: continue
-        rows.append(dict(frame=int(i), **{k: (max if k == 'max_robot_depth_mm' else sum)(r[k] for r in per) for k in per[0]}))
-    bad = [r for r in rows if r['self_intersections'] or r['nodes_in_robot'] or r['finger_edges_through_cloth'] or r['nodes_below_support']]
+        if not per and not bodies: continue
+        row = dict(frame=int(i), **{k: (max if k == 'max_robot_depth_mm' else sum)(r[k] for r in per) for k in zero}) if per else dict(frame=int(i), **zero)
+        row['robot_in_object'] = sum(_robot_vs_body(b, df, t[i]) for b in bodies)
+        rows.append(row)
+    keys = ('self_intersections', 'nodes_in_robot', 'finger_edges_through_cloth', 'nodes_below_support', 'robot_in_object')
+    bad = [r for r in rows if any(r.get(k) for k in keys)]
     return {'frames_checked': len(rows), 'bad_frames': [r['frame'] for r in bad], 'valid': not bad, 'rows': rows,
-            'summary': {k: sum(r[k] > 0 for r in rows) for k in ('self_intersections', 'nodes_in_robot', 'finger_edges_through_cloth', 'nodes_below_support')}}
+            'summary': {k: sum(r.get(k, 0) > 0 for r in rows) for k in keys}}
+
+
+def rigid_bodies(simdir, df):
+    """Rigid assets and object parts with a recorded pose: [{name, V (local surface vertices), F}]."""
+    from .rrd import mesh_nodes
+    pre = json.loads((Path(simdir) / 'obj/obj.mochi_prefab').read_text()); out = []
+    def add(name, shape):
+        if f'{name}.pos.x' not in df.columns: return
+        mj = json.loads((Path(simdir) / 'obj' / shape[2:]).read_text()); V = mesh_nodes(mj); m = mj.get('mesh', mj)
+        el = np.asarray(m['connectivity']).reshape(-1, m.get('nodesPerElement', m.get('element_size', 4)))
+        if el.shape[1] == 4:
+            from .viewer.sim import _tet_surface
+            el = _tet_surface(el)
+        if el.shape[1] == 3: out.append({'name': name, 'V': V, 'F': np.asarray(el, np.int64)})
+    for a in pre['actors'].get('rigid', []):
+        if a.get('shape'): add(f"obj/{a['name']}", a['shape'])
+    for art in pre['actors'].get('articulated', []):
+        for l in art['links']:
+            if l.get('shape') and l.get('colliderType', 'None') != 'None': add(f"obj/{art['name']}/{l['name']}", l['shape'])
+    return out
+
+
+def _robot_vs_body(b, df, ti_time):
+    """Robot collision-mesh vertices inside a rigid part, plus part vertices inside a robot link (> 0.5 mm deep)."""
+    Pb = pose_at(df, b['name'], ti_time); Pinv = np.linalg.inv(Pb); W = (Pb @ np.c_[b['V'], np.ones(len(b['V']))].T)[:3].T
+    lo, hi = W.min(0) - 0.002, W.max(0) + 0.002; hits = 0
+    for l, (CV, CF) in COLL.items():
+        Pl = pose_at(df, f'fr3_v2_2f_85/{l}', ti_time); RW = (Pl @ np.c_[CV, np.ones(len(CV))].T)[:3].T
+        if np.any(RW.max(0) < lo) or np.any(RW.min(0) > hi): continue          # bounding boxes apart
+        near = np.all((RW > lo) & (RW < hi), 1)
+        if near.any():                                                      # robot points inside the part
+            q = (Pinv @ np.c_[RW[near], np.ones(near.sum())].T)[:3].T; ins = np.abs(winding(q, b['V'], b['F'])) > 0.5
+            if ins.any(): hits += int((dist_to_mesh(q[ins], b['V'], b['F']) > 0.0005).sum())
+        loc = (np.linalg.inv(Pl) @ np.c_[W, np.ones(len(W))].T)[:3].T         # part points inside the robot link
+        near = np.all((loc > CV.min(0) - 0.002) & (loc < CV.max(0) + 0.002), 1)
+        if near.any():
+            q = loc[near]; ins = np.abs(winding(q, CV, CF)) > 0.5
+            if ins.any(): hits += int((dist_to_mesh(q[ins], CV, CF) > 0.0005).sum())
+    return hits
 
 
 def _check_surface(v, tris, df, ti_time, sup):

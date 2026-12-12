@@ -36,6 +36,47 @@ def object_bodies(simdir: Path):
     return out
 
 
+def _mat(rgb):
+    return pyrender.MetallicRoughnessMaterial(baseColorFactor=list(rgb[:3]) + [1.0], metallicFactor=0.0, roughnessFactor=0.9, doubleSided=True)
+
+
+def _rgb(c):
+    if isinstance(c, str):
+        c = c.lstrip('#'); return [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return [float(x) for x in c[:3]]
+
+
+def asset_colors(simdir: Path) -> dict:
+    """{deformable actor name: rgb} from the spec ('color' or 'rgb' on an asset); deformables without one keep the
+    render default."""
+    spec = json.loads((Path(simdir) / 'spec.json').read_text()); out = {}
+    for a in (spec.get('assets') or [dict(spec.get('asset') or {}, name='obj')]):
+        c = a.get('color') or a.get('rgb')
+        if c is not None: out[a.get('name', 'obj')] = _rgb(c)
+    return out
+
+
+def sample_color(ws: Workspace, cam=None, frames=None, kind='object', xy=None, radius=6):
+    """Median real colour (rgb 0..1) inside the SAM `kind` mask over a few frames, or, with xy=[x, y] (full-res
+    pixel), in a small disc there (one part of an object). Use it to colour assets like the real thing."""
+    c, _ = calib(ws); cam = cam or c['cam']; n = ws.n_frames(); frames = frames or list(range(0, n, max(1, n // 8)))
+    px = []
+    for i in frames:
+        img = cv2.imread(str(ws.path('frames', cam, f'{i + 1:04d}.png')))
+        if img is None: continue
+        if xy is not None:
+            yy, xx = np.ogrid[:img.shape[0], :img.shape[1]]; m = (xx - xy[0]) ** 2 + (yy - xy[1]) ** 2 <= radius ** 2
+        else:
+            mm = cv2.imread(str(ws.path('masks', f'{kind}_{cam}_{i + 1:04d}.png')), 0)
+            if mm is None: continue
+            m = cv2.erode((cv2.resize(mm, (img.shape[1], img.shape[0])) > 127).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0   # away from edges
+        if m.sum() >= 20: px.append(img[m][:, ::-1])
+        if xy is not None: break
+    if not px: return None
+    allp = np.concatenate(px).astype(float) / 255
+    return {'rgb': np.round(np.median(allp, axis=0), 3).tolist(), 'pixels': int(len(allp)), 'cam': cam, 'frames': frames if xy is None else frames[:1]}
+
+
 def is_deformable(simdir: Path):
     from .scene import deformables
     return bool(deformables(simdir))
@@ -55,8 +96,10 @@ def sim_frames(ws, run: Path, simdir: Path, frames, size=None, closeup=False, co
     from .scene import deformables
     surfaces = []   # one (tris, {frame index: vertices}) per deformable actor
     from .rrd import load_deformable
+    cols = asset_colors(simdir)
     for d in deformables(simdir):   # shells / soft bodies: their surface; rods: a tube of their radius
-        surfaces.append(load_deformable(run / 'sim.rrd', d, times[frames]))
+        tris_d, V_d = load_deformable(run / 'sim.rrd', d, times[frames])
+        surfaces.append((tris_d, V_d, cols.get(d['name'])))
     bodies = bot_bodies(); obodies = object_bodies(simdir)   # rigid / articulated assets (none in a cloth-only scene)
     static = []
     if with_support and (simdir / 'support/table.glb').exists():
@@ -77,8 +120,9 @@ def sim_frames(ws, run: Path, simdir: Path, frames, size=None, closeup=False, co
             _, d_rob = rd.render(cam, P)
             for k in obodies:
                 for nd in rd.nodes[k]: nd.mesh.is_visible = True
-            added = [rd.scene.add(pyrender.Mesh.from_trimesh(trimesh.Trimesh(V[n], tris, process=False), material=mat, smooth=True))
-                     for tris, V in surfaces if n in V]
+            added = [rd.scene.add(pyrender.Mesh.from_trimesh(trimesh.Trimesh(V[n], tris, process=False), smooth=True,
+                                                            material=mat if c is None else _mat(c)))
+                     for tris, V, c in surfaces if n in V]
             col, d_all = rd.render(cam, {**P, **Po})
             for node in added: rd.scene.remove_node(node)
             obj = (d_all > 0) & ((d_rob == 0) | (d_all < d_rob - 1e-4))

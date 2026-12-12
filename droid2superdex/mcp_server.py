@@ -187,6 +187,16 @@ def overlay_image(episode: str, trial: str, frames_json: str = '[]') -> str:
 
 
 @tool
+def sample_color(episode: str, cam: str = '', kind: str = 'object', x: int = -1, y: int = -1) -> dict:
+    """Real colour of the object in the video, to colour assets like the real thing: median rgb (0..1) inside the SAM
+    `kind` mask over a few frames, or with x, y (full-resolution pixel, e.g. read off a contact sheet or overlay)
+    around that pixel, for one part (a white charger body vs its silver prongs). Put it in the asset's "color"
+    (cloth, cable) or a part's "color" (object)."""
+    from . import score
+    return score.sample_color(Workspace(episode, create=False), cam or None, None, kind, [x, y] if x >= 0 and y >= 0 else None) or {'error': 'no pixels (no mask / frame)'}
+
+
+@tool
 def run_probes(episode: str, trial: str, values_json: str = '', name: str = '', asset: str = '') -> dict:
     """Realism probes on a trial's cloth material in SuperDex: cantilever bending length, stretch at 1 N / 5 cm, hang by a
     corner, Cusick drape coefficient, tilt-to-slide friction - each against typical ranges for real fabric of that kind.
