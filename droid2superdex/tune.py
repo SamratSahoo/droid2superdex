@@ -30,8 +30,9 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
     tun = json.loads((simdir / 'tunables.json').read_text()); sets = []
     for k, v in (values or {}).items():
         sets += ['--set', f'prefabOverrides[{tun[k]["index"]}].value={v}']
-        if k == 'bend' and 'bend_beta' in tun:
-            sets += ['--set', f'prefabOverrides[{tun["bend_beta"]["index"]}].value={float(v) * tun["bend_beta"]["ratio"]}']
+        beta = k[:-len('bend')] + 'bend_beta' if k.endswith('bend') else None   # 'bend' or '<asset>.bend' (multi-asset)
+        if beta and beta in tun:
+            sets += ['--set', f'prefabOverrides[{tun[beta]["index"]}].value={float(v) * tun[beta]["ratio"]}']
     if duration: sets += ['--set', f'run.duration={duration}']
     trial = trial or f'{spec_name}__' + '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))[:120]
     tdir = ws.path('runs', trial)
@@ -46,7 +47,7 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
         tdir.mkdir(parents=True, exist_ok=True); (tdir / 'result.json').write_text(json.dumps(res, indent=1)); return res
     raw = Path(js['runDir']); raw.rename(tdir)
     res = {'trial': trial, 'spec': spec_name, 'values': values or {}, 'status': js['status'], 'sim_wall_s': round(time.time() - t0), 'run': str(tdir), 'duration': duration}
-    if js['status'] == 'ok' and spec['asset']['type'] != 'none':
+    if js['status'] == 'ok' and scene_mod.asset_list(spec):
         frames = list(range(0, ws.n_frames(), stride))
         if duration: frames = [f for f in frames if ws.episode()['t'][f] + config.REPLAY_OFFSET_S < duration - 0.05]
         m, per = score.score(ws, tdir, simdir, frames=frames)
@@ -98,10 +99,15 @@ def realism(ws: Workspace, r: dict):
     from . import probes
     simdir = ws.path('sim', f'v_{r.get("spec")}')
     if not (simdir / 'spec.json').exists(): return None
-    name, p = probes.cached(ws.path('probes'), probes.material_key(simdir, r.get('values')))
-    if not p: return None
-    pen = p.get('penalty', probes.penalty(p['summary']))
-    return {'probe': name, 'penalty': pen, 'in_band': sum(bool(x['ok']) for x in p['summary']), 'n': len(p['summary'])}
+    spec = json.loads((simdir / 'spec.json').read_text()); found = []
+    for asset, _, _ in scene_mod.cloth_assets(spec, r.get('values')):   # multi-asset: every cloth asset must be probed
+        name, p = probes.cached(ws.path('probes'), probes.material_key(simdir, r.get('values'), asset=asset))
+        if not p: return None
+        found.append((name, p))
+    if not found: return None
+    pen = round(sum(p.get('penalty', probes.penalty(p['summary'])) for _, p in found), 3)
+    return {'probe': found[0][0] if len(found) == 1 else ', '.join(n for n, _ in found), 'penalty': pen,
+            'in_band': sum(bool(x['ok']) for _, p in found for x in p['summary']), 'n': sum(len(p['summary']) for _, p in found)}
 
 
 def results(ws: Workspace, spec_name: str = None) -> list:

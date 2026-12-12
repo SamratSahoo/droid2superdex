@@ -247,7 +247,8 @@ def _tuned_sim(eid: str, which: str = 'tuned', max_nodes: int = 1500):
         r = json.loads(ws.path('runs', trial, 'result.json').read_text()); spec, values = r['spec'], r.get('values', {})
     else:   # no finished run yet: the newest built scene with its default values
         scenes = sorted(ws.path('sim').glob('v_*/spec.json'), key=lambda p: p.stat().st_mtime)
-        scenes = [p for p in scenes if json.loads(p.read_text())['asset']['type'] != 'none']
+        from ..scene import asset_list
+        scenes = [p for p in scenes if asset_list(json.loads(p.read_text()))]
         if not scenes: raise HTTPException(404, 'no scene built yet')
         spec, values = scenes[-1].parent.name[2:], {}
     return InteractiveSim(ws.path('sim', f'v_{spec}'), values, max_nodes=max_nodes), {'spec': spec, 'values': values, 'trial': trial}

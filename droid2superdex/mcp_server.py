@@ -187,11 +187,13 @@ def overlay_image(episode: str, trial: str, frames_json: str = '[]') -> str:
 
 
 @tool
-def run_probes(episode: str, trial: str, values_json: str = '', name: str = '') -> dict:
+def run_probes(episode: str, trial: str, values_json: str = '', name: str = '', asset: str = '') -> dict:
     """Realism probes on a trial's cloth material in SuperDex: cantilever bending length, stretch at 1 N / 5 cm, hang by a
     corner, Cusick drape coefficient, tilt-to-slide friction - each against typical ranges for real fabric of that kind.
-    values_json overrides the trial's tunables (to test a candidate before replaying it). Results in probes/<name>.json (job)."""
-    ws = Workspace(episode); args = f'probe {episode} --trial {trial}' + (f" --values '{values_json}'" if values_json else '') + (f' --name {name}' if name else '')
+    values_json overrides the trial's tunables (to test a candidate before replaying it). In a multi-asset scene, `asset`
+    names the cloth asset to probe (values then use '<asset>.<param>' keys). Results in probes/<name>.json (job)."""
+    ws = Workspace(episode); args = (f'probe {episode} --trial {trial}' + (f" --values '{values_json}'" if values_json else '')
+                                     + (f' --name {name}' if name else '') + (f' --asset {asset}' if asset else ''))
     return _cli(ws, args, f'probe_{name or trial}'[:60])
 
 

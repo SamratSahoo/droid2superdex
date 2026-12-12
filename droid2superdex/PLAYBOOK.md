@@ -51,7 +51,9 @@ frame.
    - Exterior-camera placement can be centimetres off. If the anchor is off the object, shift the object along
      its axis until the pad lands where the real fingers grab.
    - T-shirts can start pre-folded (`fold_lengthwise`), with a footprint half as wide as the shirt.
-6. **build:** `save_scene_spec` with
+6. **build:** `save_scene_spec` with the object's asset (or, when the episode handles several objects together,
+   an `assets` list: each with a unique `name` and its own `pose`; tunables then read `<name>.<param>`, and the
+   segment prompt should cover all of them, since scoring compares every asset against one object mask). Plus
    - **name:** `untuned`, a plausible but deliberately naive material (e.g. bending 100× too stiff);
    - **robot:** `{"mu_pad": 3.0, "grip_effort": 20}` (rubber pads);
    - **dt:** 0.001;

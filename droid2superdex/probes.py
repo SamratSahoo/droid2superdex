@@ -46,9 +46,22 @@ def penalty(summary) -> float:
     return round(sum(_out_of_band(r.get('value'), r['lo'], r['hi']) for r in summary), 3)
 
 
-def material_key(simdir: Path, values: dict = None) -> str:
+def _cloth(simdir, values, asset):
+    """(single-asset spec, values) of the cloth asset to probe; `asset` names it in a multi-asset scene."""
+    from .scene import cloth_assets
+    spec = json.loads((Path(simdir) / 'spec.json').read_text()); cl = cloth_assets(spec, values)
+    if not cl: raise ValueError('this scene has no cloth asset to probe')
+    if asset is None:
+        if len(cl) > 1: raise ValueError(f'several cloth assets ({[c[0] for c in cl]}): pass asset=<name>')
+        asset = cl[0][0]
+    hit = [c for c in cl if c[0] == asset]
+    if not hit: raise ValueError(f'no cloth asset named {asset!r}; cloth assets: {[c[0] for c in cl]}')
+    return hit[0]
+
+
+def material_key(simdir: Path, values: dict = None, asset: str = None) -> str:
     """Identity of what the probes measure: shell material + cloth friction + support friction (+ asset kind)."""
-    spec = json.loads((Path(simdir) / 'spec.json').read_text()); m = _material(spec, values)
+    _, spec, vals = _cloth(simdir, values, asset); m = _material(spec, vals)
     return _key(m, spec.get('support', {}).get('mu', 1.25), _kind(spec))
 
 
@@ -257,17 +270,18 @@ def slide(m, mu_support, dt=0.002, max_deg=70.0, ramp_s=6.0):
             'pair_mu_set': round(math.sqrt(m['mu'] * mu_support), 3)}
 
 
-def run_all(simdir: Path, values: dict = None, kind: str = None, which=('cantilever', 'stretch', 'drape', 'slide', 'hang')) -> dict:
-    simdir = Path(simdir); spec = json.loads((simdir / 'spec.json').read_text()); m = _material(spec, values)
+def run_all(simdir: Path, values: dict = None, kind: str = None, which=('cantilever', 'stretch', 'drape', 'slide', 'hang'), asset: str = None) -> dict:
+    simdir = Path(simdir); name, spec, values = _cloth(simdir, values, asset); m = _material(spec, values)
     kind = kind or _kind(spec); sup_mu = spec.get('support', {}).get('mu', 1.25)
-    out = {'kind': kind, 'material': m, 'support_mu': sup_mu, 'key': _key(m, sup_mu, kind), 't': time.time()}
+    out = {'kind': kind, 'asset': name, 'material': m, 'support_mu': sup_mu, 'key': _key(m, sup_mu, kind), 't': time.time()}
     t0 = time.time()
     if 'cantilever' in which: out['cantilever'] = cantilever(m)
     if 'stretch' in which: out['stretch'] = stretch(m)
     if 'drape' in which: out['drape'] = drape(m)
     if 'slide' in which: out['slide'] = slide(m, spec.get('support', {}).get('mu', 1.25))
     if 'hang' in which:
-        objdir = simdir / 'viewer_obj' if (simdir / 'viewer_obj/obj.mochi.json').exists() else simdir / 'obj'
+        objdir = simdir / 'viewer_obj' if (simdir / 'viewer_obj/obj.mochi.json').exists() and name == 'obj' else \
+                 simdir / 'obj' if name == 'obj' else simdir / 'obj' / name
         mj = json.loads((objdir / 'obj.mochi.json').read_text())
         out['hang'] = hang(m, np.asarray(mj['coordinates'], float).reshape(-1, 3), np.asarray(mj['connectivity']).reshape(-1, 3))
     out['seconds'] = round(time.time() - t0)
@@ -281,7 +295,6 @@ def run_all(simdir: Path, values: dict = None, kind: str = None, which=('cantile
 
 def render_png(nodes, tris, path, view='side', support=None, size=(640, 480)):
     """Small offscreen picture of a probe result (pyrender, EGL)."""
-    import os; os.environ.setdefault('PYOPENGL_PLATFORM', 'egl')
     import pyrender, trimesh, imageio.v2 as iio
     x = np.asarray(nodes, float); T = np.asarray(tris)
     sc = pyrender.Scene(bg_color=[0.078, 0.086, 0.106, 1.0], ambient_light=[0.45, 0.45, 0.45])   # #14161b, the UI viewport

@@ -45,6 +45,7 @@ def main(argv=None):
     x = sub.add_parser('render'); x.add_argument('episode'); x.add_argument('--untuned', required=True); x.add_argument('--tuned', required=True)
     x = sub.add_parser('probe'); x.add_argument('episode'); x.add_argument('--trial', required=True); x.add_argument('--values', default=None)
     x.add_argument('--name', default=None); x.add_argument('--which', default='cantilever,stretch,drape,slide,hang')
+    x.add_argument('--asset', default=None, help='cloth asset to probe in a multi-asset scene')
     a = ap.parse_args(argv)
     ep = getattr(a, 'episode', None) or getattr(a, 'ep2', None)
 
@@ -107,7 +108,7 @@ def main(argv=None):
     if a.cmd == 'probe':
         from . import probes
         r = json.loads(ws.path('runs', a.trial, 'result.json').read_text()); vals = json.loads(a.values) if a.values else r.get('values', {})
-        out = probes.run_all(ws.path('sim', f'v_{r["spec"]}'), vals, which=tuple(a.which.split(',')))
+        out = probes.run_all(ws.path('sim', f'v_{r["spec"]}'), vals, which=tuple(a.which.split(',')), asset=a.asset)
         name = a.name or a.trial; ws.path('probes').mkdir(exist_ok=True)
         for k in ('hang', 'drape'):
             if k in out and 'nodes' in out[k]:

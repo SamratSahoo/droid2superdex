@@ -37,8 +37,8 @@ def object_bodies(simdir: Path):
 
 
 def is_deformable(simdir: Path):
-    pre = json.loads((simdir / 'obj/obj.mochi_prefab').read_text())
-    return bool(pre['actors'].get('shell') or pre['actors'].get('soft'))
+    from .scene import deformables
+    return bool(deformables(simdir))
 
 
 def obj_mesh_json(simdir: Path):
@@ -52,11 +52,12 @@ def sim_frames(ws, run: Path, simdir: Path, frames, size=None, closeup=False, co
     c, C = calib(ws); ep = ws.episode(); times = np.array(ep['t']) + config.REPLAY_OFFSET_S
     W, H = size or (config.IMG_W // S, config.IMG_H // S); sc = W / config.IMG_W
     df = pd.read_csv(run / 'signals.csv')
-    deform = is_deformable(simdir); V = {}; tris = None
-    if deform:
-        mj = obj_mesh_json(simdir); nodes = np.array(mj['coordinates']).reshape(-1, 3)
-        tris, _, V = load_surface(str(run / 'sim.rrd'), 'obj.obj', times[frames], mesh=mj, node_rest=nodes)
-    bodies = bot_bodies(); obodies = {} if deform else object_bodies(simdir)
+    from .scene import deformables
+    surfaces = []   # one (tris, {frame index: vertices}) per deformable actor
+    for d in deformables(simdir):
+        mj = json.loads(Path(d['mesh']).read_text()); nodes = np.array(mj['coordinates']).reshape(-1, 3)
+        tris, _, V = load_surface(str(run / 'sim.rrd'), d['entity'], times[frames], mesh=mj, node_rest=nodes); surfaces.append((tris, V))
+    bodies = bot_bodies(); obodies = object_bodies(simdir)   # rigid / articulated assets (none in a cloth-only scene)
     static = []
     if with_support and (simdir / 'support/table.glb').exists():
         base = json.loads((simdir / 'base.mochi_scene').read_text())['actors']['rigid'][0]
@@ -76,11 +77,10 @@ def sim_frames(ws, run: Path, simdir: Path, frames, size=None, closeup=False, co
             _, d_rob = rd.render(cam, P)
             for k in obodies:
                 for nd in rd.nodes[k]: nd.mesh.is_visible = True
-            node = None
-            if deform and n in V:
-                node = rd.scene.add(pyrender.Mesh.from_trimesh(trimesh.Trimesh(V[n], tris, process=False), material=mat, smooth=True))
+            added = [rd.scene.add(pyrender.Mesh.from_trimesh(trimesh.Trimesh(V[n], tris, process=False), material=mat, smooth=True))
+                     for tris, V in surfaces if n in V]
             col, d_all = rd.render(cam, {**P, **Po})
-            if node is not None: rd.scene.remove_node(node)
+            for node in added: rd.scene.remove_node(node)
             obj = (d_all > 0) & ((d_rob == 0) | (d_all < d_rob - 1e-4))
             if static:   # the support is in both renders; keep only pixels where the object is in front of it
                 pass

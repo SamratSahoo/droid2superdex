@@ -115,7 +115,8 @@ def stage_view(ws: Workspace, stage: str) -> dict:
             try: sp = json.loads(p.read_text())
             except Exception: continue
             a, sup, m = sp.get('asset', {}), sp.get('support', {}), sp.get('material', {})
-            rows.append([sp.get('name', p.stem), a.get('type', '–'),
+            kind = ' + '.join(f"{x['name']} ({x['type']})" for x in sp['assets']) if 'assets' in sp else a.get('type', '–')
+            rows.append([sp.get('name', p.stem), kind,
                          f"{sup.get('type', '–')} z {sup.get('z', '–')}" + (f" r {sup['radius']}" if 'radius' in sup else ''), sup.get('mu', '–'),
                          ', '.join(f'{k} {v}' for k, v in m.items()) or '–'])
         items.append({'kind': 'table', 'title': 'Scene specs (latest first)', 'columns': ['spec', 'asset', 'support', 'support μ', 'material'], 'rows': rows})

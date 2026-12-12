@@ -89,37 +89,46 @@ def check(ws: Workspace, run, simdir, frames=None):
     run, simdir = Path(run), Path(simdir); ep = ws.episode(); t = np.array(ep['t']) + config.REPLAY_OFFSET_S
     frames = frames if frames is not None else list(range(ws.n_frames()))
     spec = json.loads((simdir / 'spec.json').read_text()); sup = spec.get('support', {'type': 'none'})
-    mj = json.loads((simdir / 'obj/obj.mochi.json').read_text()); nodes = np.array(mj['coordinates']).reshape(-1, 3)
-    tris, _, V = load_surface(str(run / 'sim.rrd'), 'obj.obj', t[frames], mesh=mj, node_rest=nodes)
+    from .scene import deformables
+    surfaces = []
+    for d in deformables(simdir):   # each deformable checked on its own (contact between two assets is not checked)
+        mj = json.loads(Path(d['mesh']).read_text()); nodes = np.array(mj['coordinates']).reshape(-1, 3)
+        tris, _, V = load_surface(str(run / 'sim.rrd'), d['entity'], t[frames], mesh=mj, node_rest=nodes); surfaces.append((tris, V))
     df = pd.read_csv(run / 'signals.csv'); rows = []
     for n, i in enumerate(frames):
-        if n not in V: continue
-        v = V[n]; si = self_intersections(v, tris); in_robot, depth = 0, 0.0
-        for l, (CV, CF) in COLL.items():
-            Pl = pose_at(df, f'fr3_v2_2f_85/{l}', t[i]); loc = (np.linalg.inv(Pl) @ np.c_[v, np.ones(len(v))].T)[:3].T
-            near = np.all((loc > CV.min(0) - 0.002) & (loc < CV.max(0) + 0.002), 1)
-            if near.any():
-                q = loc[near]; ins = np.abs(winding(q, CV, CF)) > 0.5
-                if ins.any():
-                    dd = dist_to_mesh(q[ins], CV, CF); in_robot += int((dd > 0.0005).sum()); depth = max(depth, float(dd.max()))
-        edge_hits = 0
-        for l in ('2f_85_left_finger_tip_link', '2f_85_right_finger_tip_link', '2f_85_left_finger_link', '2f_85_right_finger_link'):
-            CV, CF = COLL[l]; Pl = pose_at(df, f'fr3_v2_2f_85/{l}', t[i]); W = (Pl @ np.c_[CV, np.ones(len(CV))].T)[:3].T
-            lo, hi = W.min(0) - 0.002, W.max(0) + 0.002; tc = v[tris].mean(1)
-            nt = np.nonzero(np.all((tc > lo - 0.01) & (tc < hi + 0.01), 1))[0]
-            if not len(nt): continue
-            FE = np.unique(np.sort(np.r_[CF[:, [0, 1]], CF[:, [1, 2]], CF[:, [0, 2]]], 1), axis=0); k = len(FE)
-            for ti in nt:
-                A, B, C = v[tris[ti, 0]], v[tris[ti, 1]], v[tris[ti, 2]]
-                edge_hits += int(seg_tri(W[FE[:, 0]], W[FE[:, 1]], np.repeat(A[None], k, 0), np.repeat(B[None], k, 0), np.repeat(C[None], k, 0)).sum())
-        below = 0
-        if sup['type'] != 'none':
-            cx, cy = sup.get('center', [0, 0])
-            over = (np.hypot(v[:, 0] - cx, v[:, 1] - cy) < sup['radius'] - 0.003) if sup['type'] == 'round' else \
-                   ((np.abs(v[:, 0] - cx) < sup['size'][0] / 2 - 0.003) & (np.abs(v[:, 1] - cy) < sup['size'][1] / 2 - 0.003))
-            below = int(((v[:, 2] < sup['z'] - 0.001) & over).sum())
-        rows.append(dict(frame=int(i), self_intersections=int(si), nodes_in_robot=int(in_robot), max_robot_depth_mm=round(depth * 1000, 1),
-                         finger_edges_through_cloth=int(edge_hits), nodes_below_support=int(below)))
+        per = [_check_surface(v[n], tris, df, t[i], sup) for tris, v in surfaces if n in v]
+        if not per: continue
+        rows.append(dict(frame=int(i), **{k: (max if k == 'max_robot_depth_mm' else sum)(r[k] for r in per) for k in per[0]}))
     bad = [r for r in rows if r['self_intersections'] or r['nodes_in_robot'] or r['finger_edges_through_cloth'] or r['nodes_below_support']]
     return {'frames_checked': len(rows), 'bad_frames': [r['frame'] for r in bad], 'valid': not bad, 'rows': rows,
             'summary': {k: sum(r[k] > 0 for r in rows) for k in ('self_intersections', 'nodes_in_robot', 'finger_edges_through_cloth', 'nodes_below_support')}}
+
+
+def _check_surface(v, tris, df, ti_time, sup):
+    """The four checks on one deformable surface at one time."""
+    si = self_intersections(v, tris); in_robot, depth = 0, 0.0
+    for l, (CV, CF) in COLL.items():
+        Pl = pose_at(df, f'fr3_v2_2f_85/{l}', ti_time); loc = (np.linalg.inv(Pl) @ np.c_[v, np.ones(len(v))].T)[:3].T
+        near = np.all((loc > CV.min(0) - 0.002) & (loc < CV.max(0) + 0.002), 1)
+        if near.any():
+            q = loc[near]; ins = np.abs(winding(q, CV, CF)) > 0.5
+            if ins.any():
+                dd = dist_to_mesh(q[ins], CV, CF); in_robot += int((dd > 0.0005).sum()); depth = max(depth, float(dd.max()))
+    edge_hits = 0
+    for l in ('2f_85_left_finger_tip_link', '2f_85_right_finger_tip_link', '2f_85_left_finger_link', '2f_85_right_finger_link'):
+        CV, CF = COLL[l]; Pl = pose_at(df, f'fr3_v2_2f_85/{l}', ti_time); W = (Pl @ np.c_[CV, np.ones(len(CV))].T)[:3].T
+        lo, hi = W.min(0) - 0.002, W.max(0) + 0.002; tc = v[tris].mean(1)
+        nt = np.nonzero(np.all((tc > lo - 0.01) & (tc < hi + 0.01), 1))[0]
+        if not len(nt): continue
+        FE = np.unique(np.sort(np.r_[CF[:, [0, 1]], CF[:, [1, 2]], CF[:, [0, 2]]], 1), axis=0); k = len(FE)
+        for ti in nt:
+            A, B, C = v[tris[ti, 0]], v[tris[ti, 1]], v[tris[ti, 2]]
+            edge_hits += int(seg_tri(W[FE[:, 0]], W[FE[:, 1]], np.repeat(A[None], k, 0), np.repeat(B[None], k, 0), np.repeat(C[None], k, 0)).sum())
+    below = 0
+    if sup['type'] != 'none':
+        cx, cy = sup.get('center', [0, 0])
+        over = (np.hypot(v[:, 0] - cx, v[:, 1] - cy) < sup['radius'] - 0.003) if sup['type'] == 'round' else \
+               ((np.abs(v[:, 0] - cx) < sup['size'][0] / 2 - 0.003) & (np.abs(v[:, 1] - cy) < sup['size'][1] / 2 - 0.003))
+        below = int(((v[:, 2] < sup['z'] - 0.001) & over).sum())
+    return dict(self_intersections=int(si), nodes_in_robot=int(in_robot), max_robot_depth_mm=round(depth * 1000, 1),
+                finger_edges_through_cloth=int(edge_hits), nodes_below_support=int(below))

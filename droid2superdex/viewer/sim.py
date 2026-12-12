@@ -28,6 +28,9 @@ class InteractiveSim:
         _init()
         self.simdir = Path(simdir); self.values = values or {}; self.dt = dt
         self.spec = json.loads((self.simdir / 'spec.json').read_text())
+        if 'assets' in self.spec:
+            raise ValueError(f"{self.simdir.name} has several assets ({', '.join(a['name'] for a in self.spec['assets'])}); "
+                             'the interactive viewer supports single-asset scenes for now. Open it in SuperDex Studio instead.')
         self.lock = threading.Lock(); self.grab = None; self.pokes = []; self.paused = False; self.gust = None; self.pin = None
         self.drag_k, self.drag_c = 40.0, 0.6        # N/m and N s/m per grabbed node (scaled by the grab size)
         self.objdir = self._coarse(max_nodes)
