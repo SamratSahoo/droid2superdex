@@ -51,7 +51,19 @@ frame.
    - Exterior-camera placement can be centimetres off. If the anchor is off the object, shift the object along
      its axis until the pad lands where the real fingers grab.
    - T-shirts can start pre-folded (`fold_lengthwise`), with a footprint half as wide as the shirt.
-6. **build:** `save_scene_spec` with the object's asset (or, when the episode handles several objects together,
+6. **build:** make the asset look and work like the real object, not a primitive stand-in.
+   - **Rigid or articulated objects** (chargers, plugs, tools, containers, lids, drawers, anything with parts):
+     type `object`. Call `asset_types` for the schema and the examples (wall_charger with folding prongs and a
+     USB-A port, usb_a_plug, phone_connector), then compose parts with the real shapes (rounded_box, cylinder,
+     capsule, extrude / lathe profiles, cuts for ports and recesses) and the real mechanisms (revolute hinges,
+     prismatic sliders, ports + mates so a connector plugs in and pulls out by contact and friction).
+   - **Sizes** from `footprint` and the wrist close-ups; **colours** from `sample_color` (whole object from its
+     mask, or one part from a pixel), set as `color` on parts, cables and cloth.
+   - **Features the video does not show** (e.g. prongs folded away) still belong on the asset if the object has
+     them; say in a note which properties are measured, tuned or assumed from the object class.
+   - Every build is loaded once by the tuner; unknown fields or constraint kinds fail the build, so fix the spec
+     rather than work around it.
+   Then `save_scene_spec` with the object's asset (or, when the episode handles several objects together,
    an `assets` list: each with a unique `name` and its own `pose`; tunables then read `<name>.<param>`, and the
    segment prompt should cover all of them, since scoring compares every asset against one object mask). Cables
    and cords are `cable` assets (a rod; `shape` coil / line / path, `radius`, `length`); a plug or charger brick is a
@@ -91,8 +103,14 @@ frame.
    - If any frame fails, fix the physics, not the check: finer mesh (`res`), contact skin, support z or grip
      effort. Then re-run.
    - The untuned run must also pass, or be replaced by another clearly-wrong material that does.
-10. **realism:** run `run_probes` on the best trial. It gives bending length, stretch, hang, drape and slide friction
-    against real-fabric bands.
+10. **realism:** run `run_probes` on the best trial; it probes every asset. Cloth gets the textile bench (bending
+    length, stretch, hang, drape, slide friction against real-fabric bands); other assets get category defaults
+    (mass, mass per length, cable bending length, slide friction, joint hold and joint torque, connector
+    pull-out force) with assumed ranges.
+    - **Object-specific probes:** add what matters for this object to its asset spec as "probes", e.g.
+      `{"kind": "joint_torque", "joint": "prong_l_joint", "band": [0.005, 0.05], "label": "fold a prong"}` or a
+      `pull_out` band for its connector. Use the same kinds; give a band when you know the real range.
+    - Realism is the mean penalty over the assets that have ranges.
     - The video constrains the material only weakly in places, so use the probes to resolve that.
     - Effective cloth friction in this contact model is about 1.7× the nominal pair value. Calibrate support friction
       from the slide probe, not from the numbers in the spec.

@@ -123,10 +123,15 @@ envs/python.sh d2s -m droid2superdex.cli spec <EPISODE> --file spec.json
 envs/python.sh d2s -m droid2superdex.cli build <EPISODE> --spec <NAME>
 ```
 
-A scene spec names the asset type (`cloth_sheet`, `tshirt`, `rigid_box`, `drawer_cabinet`, `cable`), its geometry and
+A scene spec names the asset type (`object`, `cable`, `cloth_sheet`, `tshirt`, `rigid_box`, `drawer_cabinet`), its geometry and
 material, the support surface (`box`, `round` or `none`) and the robot settings. For several objects, give an
 `assets` list instead, each with a unique `name` and its own `pose`; its tunables are then `<name>.<param>`
-(e.g. `towel.bend`, `box.mass`). A `cable` (a SuperDex rod: coil, line or path) can be joined to a rigid plug or
+(e.g. `towel.bend`, `box.mass`). An `object` is any rigid or articulated thing built from parts: shaped primitives,
+extruded or revolved profiles or supplied meshes, with boolean cuts (ports, recesses), colours, and fixed, revolute
+or prismatic joints with ranges and friction. A part can carry a port and a connector a mate, so a scene can plug
+the connector in (`"pose": {"insert": {"into": "<asset>/<part>/<port>", "depth": m}}`); whether it stays in is
+contact and friction. `droid2superdex/assets/examples/` has a wall charger with folding prongs and a USB-A port, a
+USB-A plug and a phone connector. A `cable` (a SuperDex rod: coil, line or path) can be joined to a rigid plug or
 charger with `"attach": [{"end": "end", "to": "<rigid asset>"}]`. Every built scene is loaded once by the tuner,
 and unknown fields or constraint kinds fail the build. See the `scene.py` docstring. `build` writes standard
 SuperDex files into `sim/v_<NAME>/`: `.mochi_prefab`, `droid.superdex_scene`, `replay.superdex_task` and
@@ -175,8 +180,8 @@ objective = IoU − 0.1 × realism penalty
 the calibrated camera. Pixels covered by the real or simulated robot are excluded. Frames where SAM 3 lost the
 object are skipped. Reported overall and per phase (before the grasp, each grasp, between grasps, end).
 
-**Realism penalty:** how far the material sits outside the range for real fabric on each probe, summed in
-range widths (0 means every probe is in range):
+**Realism penalty:** how far each asset sits outside the reference range on each probe, summed in range widths
+(0 means every probe is in range), averaged over the assets that have ranges. Cloth uses textile bench tests:
 
 | Probe | Test | Towel | T-shirt |
 |---|---|---|---|
@@ -186,8 +191,14 @@ range widths (0 means every probe is in range):
 | Drape coefficient | Cusick drape | 0.55–0.85 | 0.25–0.5 |
 | Slide friction | tilt-to-slide on the support | 0.4–0.9 | 0.3–0.7 |
 
+Other assets get category defaults, measured on the asset as built in a live SuperDex scene: mass, mass per
+length and bending length (cables), tilt-to-slide friction, joint hold and the torque or force to move a joint,
+and the force to pull a connector out of its port. Their ranges are assumed priors per object category, and an
+asset's spec can add object-specific probes (`"probes": [...]`) with known ranges.
+
 **Validity:** on every frame, no cloth self-intersection, no cloth inside a robot link, no finger edge through
-the cloth, and no cloth below the support surface.
+the cloth, no cloth or cable below the support surface, and no robot geometry inside a rigid part or object part
+(or the reverse) by more than 0.5 mm.
 
 ## Using Claude Code directly
 
@@ -203,9 +214,11 @@ tools (`fetch_episode`, `segment`, `calibrate`, `save_scene_spec`, `run_trial`, 
 
 ## Interactive viewer
 
-**Open interactive asset** loads the tuned (or untuned) asset in a live SuperDex simulation on its support
-surface. Drag to pull it on a spring, Shift-click to poke it, or use **Lift a corner**, **Gust of air** and
-**Hang by corner**. Large cloth meshes use a coarser copy (about 1,500 nodes) to run near real time.
+**Open interactive asset** loads the tuned (or untuned) assets in a live SuperDex simulation on their support
+surface, each part in its own colour. Drag to pull on a spring, Shift-click to poke, Alt-click to hold a part in
+place (a second hand, e.g. hold a charger while you pull its plug out), and move every joint (prongs, drawers,
+hinges) with its slider. Cloth adds **Lift a corner** and **Hang by corner**; every scene has **Gust of air**.
+Large cloth meshes use a coarser copy (about 1,500 nodes) to run near real time.
 
 ## Repository layout
 

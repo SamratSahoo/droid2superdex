@@ -7,6 +7,7 @@ validation) run as tracked jobs (Slurm or local) so tool calls return immediatel
 Run: envs/python.sh d2s -m droid2superdex.mcp_server      (stdio transport; see droid2superdex/agent.py for the config)
 """
 import json, time
+from pathlib import Path
 from mcp.server.mcpserver import MCPServer
 from . import config, catalog, jobs, tune
 from .workspace import Workspace, list_workspaces
@@ -184,6 +185,24 @@ def overlay_image(episode: str, trial: str, frames_json: str = '[]') -> str:
     ws = Workspace(episode); r = json.loads(ws.path('runs', trial, 'result.json').read_text())
     frames = json.loads(frames_json) or list(range(0, ws.n_frames(), max(1, ws.n_frames() // 9)))[:9]
     return str(render.overlay(ws, r['run'], ws.path('sim', f'v_{r["spec"]}'), frames))
+
+
+@tool
+def asset_types() -> dict:
+    """Every asset type a scene spec can use, with its required / optional parameters and documentation, plus the
+    example specs (assets/examples/*.json: e.g. wall_charger with folding prongs and a USB-A port, usb_a_plug,
+    phone_connector). Model any rigid or articulated object with type 'object' (parts + joints + cuts + ports):
+    adapt an example's sizes and colours to the episode, or compose new parts. Several objects go in one scene as
+    an 'assets' list (see the scene.py docstring, also returned here)."""
+    import importlib
+    from . import scene as sc
+    out = {'scene_spec': sc.__doc__, 'types': {}, 'examples': {}}
+    for t in sc.BUILDERS:
+        mod = importlib.import_module(sc.BUILDERS[t].__module__)
+        out['types'][t] = {'required': sc.REQUIRED[t], 'optional': sc.OPTIONAL[t], 'doc': mod.__doc__}
+    for f in sorted((Path(__file__).parent / 'assets/examples').glob('*.json')):
+        out['examples'][f.stem] = json.loads(f.read_text())
+    return out
 
 
 @tool
