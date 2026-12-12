@@ -14,7 +14,19 @@ def _gl_platform():
             return False
     # the cgroup exposes only the allocated GPU(s), which need not be /dev/nvidia0
     gpus = [d for d in glob.glob('/dev/nvidia[0-9]*') if d[len('/dev/nvidia'):].isdigit()]
-    return 'egl' if can_open('/dev/nvidiactl') and any(can_open(d) for d in gpus) else 'osmesa'
+    if not (can_open('/dev/nvidiactl') and any(can_open(d) for d in gpus)):
+        return 'osmesa'
+    gpu_vars = ('SLURM_JOB_GPUS', 'SLURM_STEP_GPUS', 'CUDA_VISIBLE_DEVICES', 'GPU_DEVICE_ORDINAL')
+    if os.environ.get('SLURM_JOB_ID') and not any(os.environ.get(v) for v in gpu_vars):
+        # devices open but no GPU allocated: on some nodes EGL still fails to initialise. Try it once.
+        import subprocess, sys
+        test = "import os; os.environ['PYOPENGL_PLATFORM'] = 'egl'; import pyrender; r = pyrender.OffscreenRenderer(8, 8); r.delete()"
+        try:
+            ok = subprocess.run([sys.executable, '-c', test], capture_output=True, timeout=120).returncode == 0
+        except Exception:
+            ok = False
+        return 'egl' if ok else 'osmesa'
+    return 'egl'
 
 
 # Must be set before pyrender / PyOpenGL are imported anywhere in the process.
