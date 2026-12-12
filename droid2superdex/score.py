@@ -54,9 +54,9 @@ def sim_frames(ws, run: Path, simdir: Path, frames, size=None, closeup=False, co
     df = pd.read_csv(run / 'signals.csv')
     from .scene import deformables
     surfaces = []   # one (tris, {frame index: vertices}) per deformable actor
-    for d in deformables(simdir):
-        mj = json.loads(Path(d['mesh']).read_text()); nodes = np.array(mj['coordinates']).reshape(-1, 3)
-        tris, _, V = load_surface(str(run / 'sim.rrd'), d['entity'], times[frames], mesh=mj, node_rest=nodes); surfaces.append((tris, V))
+    from .rrd import load_deformable
+    for d in deformables(simdir):   # shells / soft bodies: their surface; rods: a tube of their radius
+        surfaces.append(load_deformable(run / 'sim.rrd', d, times[frames]))
     bodies = bot_bodies(); obodies = object_bodies(simdir)   # rigid / articulated assets (none in a cloth-only scene)
     static = []
     if with_support and (simdir / 'support/table.glb').exists():

@@ -59,3 +59,37 @@ def load_rigid_poses(signals_csv, targets, times):
     import pandas as pd
     from .simrender import pose_at
     df = pd.read_csv(signals_csv); return {t: [pose_at(df, t, x) for x in times] for t in targets}
+
+
+def mesh_nodes(mj):
+    """Node coordinates of a shape file in either SuperDex format (legacy top-level, or under 'mesh')."""
+    m = mj.get('mesh', mj)
+    return np.asarray(m['coordinates'], float).reshape(-1, 3)
+
+
+def load_deformable(rrd, d, times):
+    """(tris, {time index: world vertices}) for one entry of scene.deformables. Shells / soft bodies give their
+    surface; a rod gives a tube of its collision radius around the recorded centreline (node positions)."""
+    import json
+    mj = json.loads(open(d['mesh']).read()); nodes = mesh_nodes(mj)
+    if d['kind'] != 'rod':
+        tris, _, V = load_surface(str(rrd), d['entity'], times, mesh=mj, node_rest=nodes); return tris, V
+    _, _, C = load_surface(str(rrd), d['entity'], times, mesh={'coordinates': nodes.ravel().tolist(), 'connectivity': []}, node_rest=nodes)
+    tris = None; V = {}
+    for k, c in C.items():
+        verts, tris = tube(c, d['radius']); V[k] = verts
+    return tris, V
+
+
+def tube(c, radius, sides=8):
+    """Triangle tube around polyline c (n x 3): ring of `sides` vertices per node, parallel-transported frames."""
+    n = len(c); t = np.gradient(c, axis=0); t /= np.linalg.norm(t, axis=1, keepdims=True) + 1e-12
+    ref = np.array([0.0, 0.0, 1.0]) if abs(t[0, 2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    u = np.cross(t[0], ref); u /= np.linalg.norm(u); U = [u]
+    for i in range(1, n):   # parallel transport the normal along the centreline (no twisting artefacts)
+        u = u - np.dot(u, t[i]) * t[i]; u /= np.linalg.norm(u) + 1e-12; U.append(u)
+    U = np.array(U); W = np.cross(t, U); a = np.linspace(0, 2 * np.pi, sides, endpoint=False)
+    verts = (c[:, None, :] + radius * (np.cos(a)[None, :, None] * U[:, None, :] + np.sin(a)[None, :, None] * W[:, None, :])).reshape(-1, 3)
+    i, j = np.meshgrid(np.arange(n - 1), np.arange(sides), indexing='ij'); i, j = i.ravel(), j.ravel(); j2 = (j + 1) % sides
+    q0, q1, q2, q3 = i * sides + j, i * sides + j2, (i + 1) * sides + j2, (i + 1) * sides + j
+    return verts, np.r_[np.c_[q0, q1, q2], np.c_[q0, q2, q3]].astype(np.int32)

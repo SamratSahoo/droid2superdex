@@ -53,7 +53,10 @@ frame.
    - T-shirts can start pre-folded (`fold_lengthwise`), with a footprint half as wide as the shirt.
 6. **build:** `save_scene_spec` with the object's asset (or, when the episode handles several objects together,
    an `assets` list: each with a unique `name` and its own `pose`; tunables then read `<name>.<param>`, and the
-   segment prompt should cover all of them, since scoring compares every asset against one object mask). Plus
+   segment prompt should cover all of them, since scoring compares every asset against one object mask). Cables
+   and cords are `cable` assets (a rod; `shape` coil / line / path, `radius`, `length`); a plug or charger brick is a
+   `rigid_box` asset that the cable joins with `"attach": [{"end": "end", "to": "<brick name>"}]`. Tunables:
+   `<cable>.bend` (EI, N m^2), `.linear_density`, `.mu`, `.damping`. Plus
    - **name:** `untuned`, a plausible but deliberately naive material (e.g. bending 100× too stiff);
    - **robot:** `{"mu_pad": 3.0, "grip_effort": 20}` (rubber pads);
    - **dt:** 0.001;

@@ -123,10 +123,12 @@ envs/python.sh d2s -m droid2superdex.cli spec <EPISODE> --file spec.json
 envs/python.sh d2s -m droid2superdex.cli build <EPISODE> --spec <NAME>
 ```
 
-A scene spec names the asset type (`cloth_sheet`, `tshirt`, `rigid_box`, `drawer_cabinet`), its geometry and
+A scene spec names the asset type (`cloth_sheet`, `tshirt`, `rigid_box`, `drawer_cabinet`, `cable`), its geometry and
 material, the support surface (`box`, `round` or `none`) and the robot settings. For several objects, give an
 `assets` list instead, each with a unique `name` and its own `pose`; its tunables are then `<name>.<param>`
-(e.g. `towel.bend`, `box.mass`). See the `scene.py` docstring. `build` writes standard
+(e.g. `towel.bend`, `box.mass`). A `cable` (a SuperDex rod: coil, line or path) can be joined to a rigid plug or
+charger with `"attach": [{"end": "end", "to": "<rigid asset>"}]`. Every built scene is loaded once by the tuner,
+and unknown fields or constraint kinds fail the build. See the `scene.py` docstring. `build` writes standard
 SuperDex files into `sim/v_<NAME>/`: `.mochi_prefab`, `droid.superdex_scene`, `replay.superdex_task` and
 `replay.superdex_tuner`, with the material values as `prefabOverrides`. Any of them opens in SuperDex Studio.
 

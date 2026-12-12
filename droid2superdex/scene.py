@@ -12,7 +12,7 @@ Output (<episode>/sim/v_<name>/), all standard SuperDex files:
 
 Spec (all lengths in metres, robot-base frame):
 { "name": "base",
-  "asset":   {"type": "cloth_sheet" | "tshirt" | "rigid_box" | "drawer_cabinet", ...type params...},
+  "asset":   {"type": "cloth_sheet" | "tshirt" | "rigid_box" | "drawer_cabinet" | "cable", ...type params...},
   "pose":    {"xy": [x, y], "yaw": rad, "z": optional, "gap": 0.002},
   "support": {"type": "box" | "round" | "none", "z": top height, "center": [x, y], "size": [sx, sy] | "radius": r, "mu": 1.25},
   "material": {...}, "contact": {...},
@@ -23,7 +23,14 @@ Several objects in one scene: replace "asset" + "pose" (+ "material" / "contact"
 and its own pose (and optionally its own material / contact; otherwise the spec-level ones apply):
   "assets": [{"name": "towel", "type": "cloth_sheet", "length": 0.3, "width": 0.3, "pose": {"xy": [x, y], "yaw": 0}},
              {"name": "box", "type": "rigid_box", "size": [0.06, 0.06, 0.06], "pose": {"xy": [x2, y2], "yaw": 0.3}}],
-  "constraints": {...}   optional SuperDex prefab constraint lists joining assets (actor names = asset names)
+  "constraints": {...}   optional SuperDex prefab constraint lists joining assets, using the JSON field names
+                         (actorA / actorB, rigidActor, deformableActor, rodActor, actor; values = asset names), e.g.
+                         {"rigidSphericalJoint": [{"actorA": "lid", "actorB": "box", "localPosA": [..], "localPosB": [..]}]}.
+                         Kinds that hold an object to the world (deformableNodePosition, rigidPivot*, *Target,
+                         jointRotationTracking) are assists and are refused. A cable joins its plug with
+                         "attach": [{"end": "end", "to": "<rigid asset>"}] on the cable asset instead.
+Every built scene is loaded once with `superdex_asset_tuner describe`; any load error or 'Unknown field' warning
+(SuperDex drops unknown JSON keys silently) fails the build.
 All assets go into ONE prefab (the tuner applies every prefabOverride to every spawned prefab): actors are named
 after their asset ('obj/<name>' in the scene, 'obj.<name>' in the recording), files live in obj/<name>/, and tunable
 keys are '<name>.<param>' (e.g. "towel.bend", "box.mass"). Scoring renders every asset against the one object mask;
@@ -35,7 +42,7 @@ from pathlib import Path
 from scipy.spatial.transform import Rotation as R
 from . import config
 from .workspace import Workspace
-from .assets import cloth, shirt, rigid, cabinet
+from .assets import cloth, shirt, rigid, cabinet, cable
 
 ARM = [f'fr3_joint{i}' for i in range(1, 8)]
 GR = ['2f_85_left_knuckle_joint', '2f_85_right_knuckle_joint']
@@ -44,10 +51,28 @@ DEFAULT_CONTROLLER = {
     'Kd': [120, 120, 120, 120, 50, 30, 15, 0, 0.3, 0, 0, 0.3, 0],
     'deadband': [0] * 13,
     'saturation': [87, 87, 87, 87, 12, 12, 12, 0, 20, 0, 0, 20, 0]}
-REQUIRED = {'cloth_sheet': ['length', 'width'], 'tshirt': ['body_len', 'body_width', 'sleeve_len'], 'rigid_box': ['size'], 'drawer_cabinet': []}
+REQUIRED = {'cloth_sheet': ['length', 'width'], 'tshirt': ['body_len', 'body_width', 'sleeve_len'], 'rigid_box': ['size'], 'drawer_cabinet': [],
+            'cable': ['length']}
 OPTIONAL = {'cloth_sheet': ['res'], 'tshirt': ['sleeve_angle', 'armhole', 'res', 'layer_gap', 'fold_lengthwise', 'fold_radius', 'neck_width', 'shoulder_width'],
-            'rigid_box': ['mass', 'mu', 'rgb'], 'drawer_cabinet': ['W', 'H', 'D', 'split', 'h_handle', 'drawer_mass', 'coulomb', 'viscous', 'travel', 'mu_handle']}
-BUILDERS = {'cloth_sheet': cloth.build, 'tshirt': shirt.build, 'rigid_box': rigid.build, 'drawer_cabinet': cabinet.build}
+            'rigid_box': ['mass', 'mu', 'rgb'], 'drawer_cabinet': ['W', 'H', 'D', 'split', 'h_handle', 'drawer_mass', 'coulomb', 'viscous', 'travel', 'mu_handle'],
+            'cable': ['radius', 'res', 'shape', 'coil_radius', 'path', 'attach']}
+BUILDERS = {'cloth_sheet': cloth.build, 'tshirt': shirt.build, 'rigid_box': rigid.build, 'drawer_cabinet': cabinet.build, 'cable': cable.build}
+
+# SuperDex prefab constraint lists (mochi_prefab.h ConstraintLists) that may join assets, with their actor-name fields.
+# The prefab loader ignores unknown keys, so a misspelt kind would silently drop the joint: every kind is checked.
+CONSTRAINT_KINDS = {   # JSON field names (prefab reflection), not the C++ member names
+    'deformableNodeToRigid': ('deformableActor', 'rigidActor'),          # node tied to a body (cord in its plug)
+    'rodElementRotationToRigid': ('rodActor', 'rigidActor'),             # rod end orientation held by a body
+    'deformableNodeToDeformableNode': ('actorA', 'actorB'),
+    'rigidSphericalJoint': ('actorA', 'actorB'),
+    'rigidPrismaticJoint': ('actorA', 'actorB'),
+    'jointRotationRange': ('actorA', 'actorB'),
+    'rodElementRotation': ('actor',),
+}
+ACTOR_FIELDS = {f for fs in CONSTRAINT_KINDS.values() for f in fs}
+# These hold an object to a fixed point or target in the world: an assist, not physics of the scene.
+ASSIST_KINDS = ('deformableNodePosition', 'rigidPivotPosition', 'rigidPivotToRigidTarget', 'rigidPivotRotation',
+                'jointRotationTracking', 'articulatedSingleDofTarget', 'articulated3dRotationTarget')
 
 
 def tet_box(lo, hi, h):
@@ -179,9 +204,10 @@ def deformables(simdir: Path) -> list:
     simdir = Path(simdir); f = simdir / 'obj/obj.mochi_prefab'
     if not f.exists(): return []
     pre = json.loads(f.read_text()); out = []
-    for kind in ('shell', 'soft'):
+    for kind in ('shell', 'soft', 'rod'):
         for a in pre.get('actors', {}).get(kind, []):
-            out.append({'name': a['name'], 'entity': f"obj.{a['name']}", 'mesh': simdir / 'obj' / a['shape'][2:], 'kind': kind})
+            out.append({'name': a['name'], 'entity': f"obj.{a['name']}", 'mesh': simdir / 'obj' / a['shape'][2:], 'kind': kind,
+                        'radius': (a.get('pointCloudCollider') or {}).get('radius', 0.002) if kind == 'rod' else None})
     return out
 
 
@@ -214,7 +240,7 @@ def _retarget(node, sub):
 def _rename_refs(node, names):
     """Constraint JSON with actor-name fields (actorName, rigidActorName, ...) mapped through `names`."""
     if isinstance(node, dict):
-        return {k: (names.get(v, v) if k.lower().endswith('name') and isinstance(v, str) else _rename_refs(v, names)) for k, v in node.items()}
+        return {k: (names.get(v, v) if (k in ACTOR_FIELDS or k.endswith('ActorName')) and isinstance(v, str) else _rename_refs(v, names)) for k, v in node.items()}
     if isinstance(node, list): return [_rename_refs(v, names) for v in node]
     return node
 
@@ -263,10 +289,30 @@ def _build_multi(spec: dict, out: Path):
         for k, t in r['tunables'].items():
             t = dict(t, path=sel(t['path']))
             if 'index' in t: t['index'] += base
+            if 'follows' in t: t['follows'] = f"{n}.{t['follows']}"
             tunables[f'{n}.{k}'] = t
         probes += [dict(p, target=f'obj/{n}' + p['target'][len('obj/obj'):]) if p['target'].startswith('obj/obj') else p for p in r.get('probes', [])]
         info[n] = dict(r.get('info', {}), type=a['type'])
+    kinds = {x['name']: x['type'] for x in assets}
+    for a in assets:   # cable 'attach': cord end moulded into a rigid asset, joined where they are built
+        for at in a.get('attach', []) if a['type'] == 'cable' else []:
+            to = at.get('to')
+            if kinds.get(to) != 'rigid_box': raise ValueError(f"asset {a['name']!r}: attach.to must name a rigid_box asset, got {to!r}")
+            end = at.get('end', 'end')
+            if end not in ('start', 'end'): raise ValueError(f"asset {a['name']!r}: attach.end must be 'start' or 'end'")
+            nn = info[a['name']]['nodes']; node, elem = (0, 0) if end == 'start' else (nn - 1, nn - 2)
+            constraints.setdefault('deformableNodeToRigid', []).append(
+                {'deformableActor': a['name'], 'rigidActor': to, 'deformableNodeIndex': node, 'fixToDeformablePos': True,
+                 'stiffness': at.get('stiffness', 1e6)})
+            constraints.setdefault('rodElementRotationToRigid', []).append(
+                {'rodActor': a['name'], 'rigidActor': to, 'elementIndex': elem, 'stiffness': at.get('rot_stiffness', 1e3)})
+    actor_names = {x['name'] for lst in actors.values() for x in lst}
     for kind, lst in (spec.get('constraints') or {}).items():
+        if kind in ASSIST_KINDS: raise ValueError(f'constraint {kind!r} holds an object to the world: that is an assist, not allowed')
+        if kind not in CONSTRAINT_KINDS: raise ValueError(f'unknown constraint kind {kind!r}; one of {sorted(CONSTRAINT_KINDS)}')
+        for c in lst:
+            for f in CONSTRAINT_KINDS[kind]:
+                if c.get(f) not in actor_names: raise ValueError(f'constraint {kind}.{f} = {c.get(f)!r} is not an actor; actors: {sorted(actor_names)}')
         constraints.setdefault(kind, []).extend(lst)
     prefab = {'_comment': f'{len(assets)} assets ({", ".join(names)}) generated by droid2superdex.', 'actors': actors}
     if constraints: prefab['constraints'] = constraints
@@ -284,6 +330,8 @@ def build(ws: Workspace, spec: dict) -> Path:
     (out / '.superdex_root').write_text(json.dumps({'@bots': str(config.ASSETS / 'bots'), '@prefabs': str(config.ASSETS / 'prefabs')}))
     multi = is_multi(spec)
     none = not multi and spec['asset']['type'] == 'none'          # bot-only replay (no object)
+    if not multi and (spec.get('constraints') or spec.get('asset', {}).get('attach')):
+        raise ValueError("'constraints' and cable 'attach' join assets: use a multi-asset spec ('assets': [...])")
     if not none and not multi:
         _check_asset(spec['asset'], 'asset')
         if 'pose' not in spec or 'xy' not in spec['pose']: raise ValueError('spec needs pose.xy (and yaw) in the robot base frame')
@@ -311,4 +359,17 @@ def build(ws: Workspace, spec: dict) -> Path:
     t = replay_tuner(ws, out, spec, a['overrides'], a.get('probes', []))
     json.dump(t, open(out / 'replay.superdex_tuner', 'w'), indent=1)
     json.dump(a['tunables'], open(out / 'tunables.json', 'w'), indent=1)
+    if not none: check_with_tuner(out)
     return out
+
+
+def check_with_tuner(out: Path):
+    """Load the built scene with `superdex_asset_tuner describe` and fail on any load error or schema warning.
+    SuperDex's JSON loader only *warns* about unknown fields and drops them, so a misspelt constraint or material
+    key would otherwise silently vanish from the simulation."""
+    import subprocess
+    r = subprocess.run([str(config.TUNER), 'describe', str(out / 'replay.superdex_tuner')], capture_output=True, text=True, timeout=600)
+    log = (r.stderr or '') + ('' if r.returncode == 0 else r.stdout or '')
+    bad = [ln.strip() for ln in log.splitlines() if 'Unknown field' in ln or '[ERROR]' in ln or ln.startswith('superdex_asset_tuner:')]
+    if r.returncode != 0 or bad:
+        raise ValueError(f'SuperDex rejected the built scene {out.name}:\n' + '\n'.join(bad[:12] or [log[-1500:]]))

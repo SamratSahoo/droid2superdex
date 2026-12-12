@@ -91,9 +91,14 @@ def check(ws: Workspace, run, simdir, frames=None):
     spec = json.loads((simdir / 'spec.json').read_text()); sup = spec.get('support', {'type': 'none'})
     from .scene import deformables
     surfaces = []
+    from .rrd import load_surface as _ls, mesh_nodes
     for d in deformables(simdir):   # each deformable checked on its own (contact between two assets is not checked)
-        mj = json.loads(Path(d['mesh']).read_text()); nodes = np.array(mj['coordinates']).reshape(-1, 3)
-        tris, _, V = load_surface(str(run / 'sim.rrd'), d['entity'], t[frames], mesh=mj, node_rest=nodes); surfaces.append((tris, V))
+        mj = json.loads(Path(d['mesh']).read_text()); nodes = mesh_nodes(mj)
+        if d['kind'] == 'rod':      # a line: check its centreline nodes (inside a robot link, below the support)
+            _, _, V = _ls(str(run / 'sim.rrd'), d['entity'], t[frames], mesh={'coordinates': nodes.ravel().tolist(), 'connectivity': []}, node_rest=nodes)
+            surfaces.append((None, V))
+        else:
+            tris, _, V = load_surface(str(run / 'sim.rrd'), d['entity'], t[frames], mesh=mj, node_rest=nodes); surfaces.append((tris, V))
     df = pd.read_csv(run / 'signals.csv'); rows = []
     for n, i in enumerate(frames):
         per = [_check_surface(v[n], tris, df, t[i], sup) for tris, v in surfaces if n in v]
@@ -106,7 +111,7 @@ def check(ws: Workspace, run, simdir, frames=None):
 
 def _check_surface(v, tris, df, ti_time, sup):
     """The four checks on one deformable surface at one time."""
-    si = self_intersections(v, tris); in_robot, depth = 0, 0.0
+    si = self_intersections(v, tris) if tris is not None else 0; in_robot, depth = 0, 0.0
     for l, (CV, CF) in COLL.items():
         Pl = pose_at(df, f'fr3_v2_2f_85/{l}', ti_time); loc = (np.linalg.inv(Pl) @ np.c_[v, np.ones(len(v))].T)[:3].T
         near = np.all((loc > CV.min(0) - 0.002) & (loc < CV.max(0) + 0.002), 1)
@@ -115,7 +120,7 @@ def _check_surface(v, tris, df, ti_time, sup):
             if ins.any():
                 dd = dist_to_mesh(q[ins], CV, CF); in_robot += int((dd > 0.0005).sum()); depth = max(depth, float(dd.max()))
     edge_hits = 0
-    for l in ('2f_85_left_finger_tip_link', '2f_85_right_finger_tip_link', '2f_85_left_finger_link', '2f_85_right_finger_link'):
+    for l in () if tris is None else ('2f_85_left_finger_tip_link', '2f_85_right_finger_tip_link', '2f_85_left_finger_link', '2f_85_right_finger_link'):
         CV, CF = COLL[l]; Pl = pose_at(df, f'fr3_v2_2f_85/{l}', ti_time); W = (Pl @ np.c_[CV, np.ones(len(CV))].T)[:3].T
         lo, hi = W.min(0) - 0.002, W.max(0) + 0.002; tc = v[tris].mean(1)
         nt = np.nonzero(np.all((tc > lo - 0.01) & (tc < hi + 0.01), 1))[0]

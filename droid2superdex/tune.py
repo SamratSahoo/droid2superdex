@@ -28,8 +28,13 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
     if not (simdir / 'replay.superdex_tuner').exists():
         scene_mod.build(ws, spec)
     tun = json.loads((simdir / 'tunables.json').read_text()); sets = []
+    fmt = lambda t, v: json.dumps([float(v)] * 2) if t.get('vec2') else v        # e.g. a rod's two flexural stiffnesses
     for k, v in (values or {}).items():
-        sets += ['--set', f'prefabOverrides[{tun[k]["index"]}].value={v}']
+        if k not in tun: raise ValueError(f'unknown tunable {k!r}; one of {sorted(tun)}')
+        sets += ['--set', f'prefabOverrides[{tun[k]["index"]}].value={fmt(tun[k], v)}']
+        for k2, t2 in tun.items():   # tunables that follow this one (e.g. cable twist = ratio x bend)
+            if t2.get('follows') == k and k2 not in (values or {}):
+                sets += ['--set', f'prefabOverrides[{t2["index"]}].value={fmt(t2, float(v) * t2["ratio"])}']
         beta = k[:-len('bend')] + 'bend_beta' if k.endswith('bend') else None   # 'bend' or '<asset>.bend' (multi-asset)
         if beta and beta in tun:
             sets += ['--set', f'prefabOverrides[{tun[beta]["index"]}].value={float(v) * tun[beta]["ratio"]}']
