@@ -4,7 +4,7 @@ Robot link poses come from the run's BodyPose probe channels (signals.csv). Defo
 sim.rrd (rrd.py). Cameras: DROID extrinsics (camera in robot base, euler xyz, OpenCV axes).
 """
 import os
-os.environ.setdefault('PYOPENGL_PLATFORM', 'egl')
+from . import _gl_platform   # noqa: F401  (the package __init__ sets PYOPENGL_PLATFORM before anything imports OpenGL)
 import json, numpy as np, pandas as pd, trimesh, pyrender
 from scipy.spatial.transform import Rotation as R
 from . import config
