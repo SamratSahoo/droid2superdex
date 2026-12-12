@@ -264,17 +264,25 @@ async def viewer_ws(ws_: WebSocket, eid: str):
         import traceback
         await ws_.send_text(json.dumps({'type': 'error', 'error': f'{type(e).__name__}: {e}', 'traceback': traceback.format_exc()})); await ws_.close(); return
     spec = sim.spec
-    await ws_.send_text(json.dumps({'type': 'init', 'kind': sim.kind, 'tris': sim.tris.ravel().tolist(), 'n': int(len(sim.rest)),
-                                    'support': spec.get('support'), 'meta': meta, 'dt': sim.dt}))
+    init = {'type': 'init', 'kind': sim.kind, 'tris': sim.tris.ravel().tolist(), 'n': int(len(sim.rest)),
+            'support': spec.get('support'), 'meta': meta, 'dt': sim.dt,
+            'cloth': getattr(sim, 'cloth', True), 'joints': sim.joint_specs() if hasattr(sim, 'joint_specs') else [],
+            'focus': getattr(sim, 'focus', None), 'extent': getattr(sim, 'extent', None)}
+    if getattr(sim, 'colors', None) is not None: init['colors'] = np.round(sim.colors, 3).ravel().tolist()
+    await ws_.send_text(json.dumps(init))
     stop = False
 
     async def physics():
         nonlocal stop
+        frame = 0
         while not stop:
             t0 = time.time()
             await asyncio.to_thread(sim.step)
             x = sim.positions().astype(np.float32)
             await ws_.send_bytes(np.r_[np.float32(sim.t), x.ravel()].tobytes())
+            frame += 1
+            if getattr(sim, 'joints', None) and frame % 12 == 0:   # ~5 Hz: keep the joint sliders in step with the physics
+                await ws_.send_text(json.dumps({'type': 'joints', 'values': sim.joint_values()}))
             await asyncio.sleep(max(0.0, sim.dt - (time.time() - t0)))
     task = asyncio.create_task(physics())
     try:
@@ -289,6 +297,9 @@ async def viewer_ws(ws_: WebSocket, eid: str):
             elif t == 'gust': sim.set_gust(m.get('dir', [0, 0, 1]), float(m.get('newtons', 1.0)), float(m.get('seconds', 0.5)))
             elif t == 'corner':
                 n = sim.corner_node(); await ws_.send_text(json.dumps({'type': 'corner', 'node': n}))
+            elif t == 'joint' and hasattr(sim, 'set_joint'): sim.set_joint(m['name'], float(m['value']))
+            elif t == 'hold' and hasattr(sim, 'toggle_hold'):
+                on = sim.toggle_hold(int(m['node'])); await ws_.send_text(json.dumps({'type': 'held', 'node': int(m['node']), 'on': bool(on)}))
             elif t == 'drag_params': sim.drag_k = float(m.get('k', sim.drag_k)); sim.drag_c = float(m.get('c', sim.drag_c))
     except WebSocketDisconnect:
         pass

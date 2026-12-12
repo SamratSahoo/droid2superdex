@@ -17,3 +17,6 @@ fastapi
 uvicorn[standard]
 websockets
 mcp
+manifold3d
+shapely
+mapbox-earcut

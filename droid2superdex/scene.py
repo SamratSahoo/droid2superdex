@@ -37,12 +37,12 @@ keys are '<name>.<param>' (e.g. "towel.bend", "box.mass"). Scoring renders every
 validation checks each deformable; probes test each cloth asset (pass its name). The interactive viewer is
 single-asset only for now.
 """
-import json, os, shutil, numpy as np, trimesh
+import json, math, os, shutil, numpy as np, trimesh
 from pathlib import Path
 from scipy.spatial.transform import Rotation as R
 from . import config
 from .workspace import Workspace
-from .assets import cloth, shirt, rigid, cabinet, cable
+from .assets import cloth, shirt, rigid, cabinet, cable, object as objasset
 
 ARM = [f'fr3_joint{i}' for i in range(1, 8)]
 GR = ['2f_85_left_knuckle_joint', '2f_85_right_knuckle_joint']
@@ -52,11 +52,12 @@ DEFAULT_CONTROLLER = {
     'deadband': [0] * 13,
     'saturation': [87, 87, 87, 87, 12, 12, 12, 0, 20, 0, 0, 20, 0]}
 REQUIRED = {'cloth_sheet': ['length', 'width'], 'tshirt': ['body_len', 'body_width', 'sleeve_len'], 'rigid_box': ['size'], 'drawer_cabinet': [],
-            'cable': ['length']}
+            'cable': ['length'], 'object': ['parts']}
 OPTIONAL = {'cloth_sheet': ['res'], 'tshirt': ['sleeve_angle', 'armhole', 'res', 'layer_gap', 'fold_lengthwise', 'fold_radius', 'neck_width', 'shoulder_width'],
             'rigid_box': ['mass', 'mu', 'rgb'], 'drawer_cabinet': ['W', 'H', 'D', 'split', 'h_handle', 'drawer_mass', 'coulomb', 'viscous', 'travel', 'mu_handle'],
-            'cable': ['radius', 'res', 'shape', 'coil_radius', 'path', 'attach']}
-BUILDERS = {'cloth_sheet': cloth.build, 'tshirt': shirt.build, 'rigid_box': rigid.build, 'drawer_cabinet': cabinet.build, 'cable': cable.build}
+            'cable': ['radius', 'res', 'shape', 'coil_radius', 'path', 'attach'], 'object': ['category', 'fixed_to_world', 'probes']}
+BUILDERS = {'cloth_sheet': cloth.build, 'tshirt': shirt.build, 'rigid_box': rigid.build, 'drawer_cabinet': cabinet.build, 'cable': cable.build,
+            'object': objasset.build}
 
 # SuperDex prefab constraint lists (mochi_prefab.h ConstraintLists) that may join assets, with their actor-name fields.
 # The prefab loader ignores unknown keys, so a misspelt kind would silently drop the joint: every kind is checked.
@@ -252,6 +253,29 @@ def _place(actor, pose_t, pose_r):
     return actor
 
 
+def _resolve_inserts(assets, sup_z):
+    """Pose a connector asset ({"insert": {"into": "<asset>/<part>/<port>", "depth": d}}) so its mate tip sits `depth`
+    inside the port, its insertion axis along the port's. Horizontal axes only (asset poses are xy + yaw + z)."""
+    by = {a['name']: a for a in assets}
+    for a in assets:
+        ins = (a.get('pose') or {}).get('insert')
+        if not ins: continue
+        host, part, pname = ins['into'].split('/')
+        h = by.get(host)
+        if not h or h['type'] != 'object': raise ValueError(f"asset {a['name']!r}: insert.into must be '<object asset>/<part>/<port>'")
+        if a['type'] != 'object': raise ValueError(f"asset {a['name']!r}: only 'object' assets (with a mate) can be inserted")
+        if 'insert' in (h.get('pose') or {}): raise ValueError('a port host cannot itself be inserted (chain inserts are not supported)')
+        hp = h['pose']; Rh = R.from_euler('z', hp.get('yaw', 0.0))
+        hpos = np.array(list(hp['xy']) + [hp.get('z', sup_z + hp.get('gap', 0.002))])
+        p0, d0 = objasset.port(h, part, pname); m0, md = objasset.mate(a)
+        pw, dw = Rh.apply(p0) + hpos, Rh.apply(d0)
+        if abs(dw[2]) > 1e-6 or abs(md[2]) > 1e-6: raise ValueError('insert supports horizontal port / mate axes only')
+        yaw = math.atan2(dw[1], dw[0]) - math.atan2(md[1], md[0]); Ra = R.from_euler('z', yaw)
+        target = pw + dw * float(ins.get('depth', 0.0))
+        pos = target - Ra.apply(m0)
+        a['pose'] = {'xy': [float(pos[0]), float(pos[1])], 'z': float(pos[2]), 'yaw': float(yaw), 'inserted_into': ins['into']}
+
+
 def _build_multi(spec: dict, out: Path):
     """Several assets in ONE spawned prefab. The tuner applies every prefabOverride to every spawned prefab (and
     cannot reach into nested prefab references when spawning a task), so all assets' actors are merged into
@@ -264,6 +288,7 @@ def _build_multi(spec: dict, out: Path):
     if any(not n or '/' in n or '.' in n or '[' in n or ']' in n for n in names) or len(set(names)) != len(names):
         raise ValueError(f"every asset needs a unique 'name' without '/', '.', '[' or ']': got {names}")
     sup_z = spec.get('support', {}).get('z', 0.0)
+    _resolve_inserts(assets, sup_z)
     actors, constraints, overrides, tunables, probes, info = {}, {}, [], {}, [], {}
     for a in assets:
         n = a['name']; _check_asset(a, f'asset {n!r}')
@@ -294,10 +319,12 @@ def _build_multi(spec: dict, out: Path):
         probes += [dict(p, target=f'obj/{n}' + p['target'][len('obj/obj'):]) if p['target'].startswith('obj/obj') else p for p in r.get('probes', [])]
         info[n] = dict(r.get('info', {}), type=a['type'])
     kinds = {x['name']: x['type'] for x in assets}
-    for a in assets:   # cable 'attach': cord end moulded into a rigid asset, joined where they are built
+    parts_of = {x['name']: [q['name'] for q in x.get('parts', [])] for x in assets if x['type'] == 'object'}
+    for a in assets:   # cable 'attach': cord end moulded into a rigid asset or an object part, joined where they are built
         for at in a.get('attach', []) if a['type'] == 'cable' else []:
-            to = at.get('to')
-            if kinds.get(to) != 'rigid_box': raise ValueError(f"asset {a['name']!r}: attach.to must name a rigid_box asset, got {to!r}")
+            to = at.get('to'); base, _, part = (to or '').partition('/')
+            ok = kinds.get(to) == 'rigid_box' or (kinds.get(base) == 'object' and part in parts_of.get(base, []))
+            if not ok: raise ValueError(f"asset {a['name']!r}: attach.to must be a rigid_box asset or '<object>/<part>', got {to!r}")
             end = at.get('end', 'end')
             if end not in ('start', 'end'): raise ValueError(f"asset {a['name']!r}: attach.end must be 'start' or 'end'")
             nn = info[a['name']]['nodes']; node, elem = (0, 0) if end == 'start' else (nn - 1, nn - 2)
@@ -307,6 +334,7 @@ def _build_multi(spec: dict, out: Path):
             constraints.setdefault('rodElementRotationToRigid', []).append(
                 {'rodActor': a['name'], 'rigidActor': to, 'elementIndex': elem, 'stiffness': at.get('rot_stiffness', 1e3)})
     actor_names = {x['name'] for lst in actors.values() for x in lst}
+    actor_names |= {f"{x['name']}/{l['name']}" for x in actors.get('articulated', []) for l in x.get('links', [])}   # object parts
     for kind, lst in (spec.get('constraints') or {}).items():
         if kind in ASSIST_KINDS: raise ValueError(f'constraint {kind!r} holds an object to the world: that is an assist, not allowed')
         if kind not in CONSTRAINT_KINDS: raise ValueError(f'unknown constraint kind {kind!r}; one of {sorted(CONSTRAINT_KINDS)}')

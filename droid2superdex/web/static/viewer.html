@@ -22,6 +22,7 @@
   .sl{display:grid;grid-template-columns:7em minmax(0,1fr) 4.6em;gap:8px;align-items:center;font-size:12px;margin:8px 0;color:var(--text-2)}
   .sl output{text-align:right;white-space:nowrap;font-family:var(--mono);color:var(--text-3)}
   input[type=range]{accent-color:var(--cobalt);width:100%;padding:0;border:0;background:transparent}
+  .joints h3{font-size:11px;margin:10px 0 2px;color:var(--text-2);text-transform:uppercase;letter-spacing:.06em}
   .readout{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--text-3);display:grid;gap:3px}
   .readout b{color:var(--ink);font-weight:600}
   .hud{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(15,17,21,.85);border:1px solid var(--line-2);border-radius:6px;padding:6px 12px;font:12px var(--mono);color:var(--text-2)}
@@ -40,10 +41,11 @@
 <div class="loading" id="loading">Building the SuperDex scene…</div>
 <aside class="ctl">
   <h2>Interact with the asset</h2>
-  <p>Drag to pull it on a spring. Shift-click to poke. Right-drag to orbit, scroll to zoom.</p>
+  <p>Drag to pull it on a spring. Shift-click to poke. Alt-click to hold a part in place (again to let go), e.g. hold a charger while you pull its plug. Right-drag to orbit, scroll to zoom.</p>
   <div class="seg" role="group" aria-label="Asset"><button id="w-tuned" class="on">Tuned</button><button id="w-untuned">Untuned</button></div>
   <div class="grp"><button id="pause">Pause</button><button id="reset">Reset</button></div>
   <div class="grp" aria-label="Probes"><button id="p-lift">Lift a corner</button><button id="p-gust">Gust of air</button><button id="p-hang">Hang by corner</button></div>
+  <div class="joints" id="joints" hidden><h3>Joints</h3><div id="jlist"></div></div>
   <label class="sl" for="k">Pull stiffness<input id="k" type="range" min="5" max="200" value="40"><output id="kv">40 N/m</output></label>
   <label class="sl" for="r">Grab radius<input id="r" type="range" min="1" max="8" value="2"><output id="rv">2 cm</output></label>
   <label class="sl" for="pf">Poke force<input id="pf" type="range" min="0.5" max="10" step="0.5" value="2"><output id="pfv">2 N</output></label>
@@ -73,6 +75,11 @@ addEventListener('resize', resize); resize();
 let ws, mesh, geom, n = 0, paused = false, grabbing = false, which = 'tuned', frames = 0, lastT = performance.now(), simT = 0, simT0 = 0, script = null;
 const dragPlane = new THREE.Plane(), ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
 const marker = new THREE.Mesh(new THREE.SphereGeometry(0.007, 16, 12), new THREE.MeshBasicMaterial({ color: 0x5b8cff })); marker.visible = false; scene.add(marker);
+const holds = {};   // node -> marker sphere (orange) following a held part
+function setHold(node, on) {
+  if (on && !holds[node]) { holds[node] = new THREE.Mesh(new THREE.SphereGeometry(0.004, 14, 10), new THREE.MeshBasicMaterial({ color: 0xf0b429 })); scene.add(holds[node]); }
+  if (!on && holds[node]) { scene.remove(holds[node]); delete holds[node]; }
+}
 const tether = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]), new THREE.LineBasicMaterial({ color: 0x5b8cff })); tether.visible = false; scene.add(tether);
 let supportMesh = null, grabNode = -1;
 const send = o => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
@@ -104,11 +111,14 @@ function connect() {
         return;
       }
       if (m.type === 'init') init(m);
+      if (m.type === 'joints') updateJoints(m.values);
+      if (m.type === 'held') setHold(m.node, m.on);
       if (m.type === 'corner' && script) script.start(m.node);
       return;
     }
     const a = new Float32Array(ev.data); simT = a[0];
     if (geom) { geom.attributes.position.array.set(a.subarray(1, 1 + 3 * n)); geom.attributes.position.needsUpdate = true; geom.computeVertexNormals(); geom.computeBoundingSphere(); }
+    for (const k in holds) holds[k].position.set(a[1 + 3 * k], a[2 + 3 * k], a[3 + 3 * k]);
     frames++;
   };
   ws.onclose = () => { readout.insertAdjacentHTML('beforeend', '<span>Disconnected. Reset or reload to reconnect.</span>'); };
@@ -117,7 +127,8 @@ function connect() {
 function init(m) {
   loading.style.display = 'none'; n = m.n;
   geom = new THREE.BufferGeometry(); geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(3 * n), 3)); geom.setIndex(m.tris);
-  mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({ color: 0xe0c040, roughness: 0.85, side: THREE.DoubleSide }));
+  if (m.colors) geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(m.colors), 3));   // each part in its own colour
+  mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial(m.colors ? { vertexColors: true, roughness: 0.7, side: THREE.DoubleSide } : { color: 0xe0c040, roughness: 0.85, side: THREE.DoubleSide }));
   mesh.castShadow = true; mesh.receiveShadow = false; scene.add(mesh);
   const s = m.support; let c = new THREE.Vector3(0.6, 0, 0);
   if (s && s.type !== 'none') {
@@ -126,10 +137,37 @@ function init(m) {
     supportMesh.rotation.x = Math.PI / 2; supportMesh.position.set(s.center[0], s.center[1], s.z - 0.02); supportMesh.receiveShadow = true; scene.add(supportMesh);
     c = new THREE.Vector3(s.center[0], s.center[1], s.z); floor.position.z = s.z - 0.75;
   }
-  controls.target.copy(c); camera.position.set(c.x - 0.9, c.y - 0.7, c.z + 0.75); controls.update();
+  if (m.focus && m.extent != null) {   // frame the object itself (a 3 cm charger is invisible from a metre away)
+    const d = Math.max(0.12, 3.2 * m.extent); c = new THREE.Vector3(...m.focus);
+    controls.target.copy(c); camera.position.set(c.x - 0.55 * d, c.y - 0.45 * d, c.z + 0.5 * d); camera.near = Math.max(0.001, d / 200); camera.updateProjectionMatrix();
+  } else { controls.target.copy(c); camera.position.set(c.x - 0.9, c.y - 0.7, c.z + 0.75); }
+  controls.update();
+  // cloth-only shortcuts make no sense for rigid / articulated objects
+  ['p-lift', 'p-hang'].forEach(id => { document.getElementById(id).hidden = m.cloth === false; });
+  buildJoints(m.joints || []);
   const mat = m.meta.values && Object.keys(m.meta.values).length ? Object.entries(m.meta.values).map(([k, v]) => `${k} ${v}`).join(', ') : 'scene defaults';
   readout.innerHTML = `<span><b>${which === 'tuned' ? 'Tuned' : 'Untuned'}</b> · ${m.kind} · ${n} nodes · step ${(m.dt * 1000).toFixed(1)} ms</span><span>Scene ${m.meta.spec}</span><span>Material: ${mat}</span>`;
   readout.querySelectorAll('span').forEach(x => x.textContent = x.textContent);
+}
+
+const jointInputs = {};
+function buildJoints(js) {
+  const box = document.getElementById('joints'), list = document.getElementById('jlist'); list.innerHTML = ''; box.hidden = !js.length;
+  for (const j of js) {
+    const id = 'j_' + j.name.replace(/[^a-z0-9]/gi, '_'), step = j.units === 'deg' ? 1 : 0.1;
+    const lab = document.createElement('label'); lab.className = 'sl';
+    lab.innerHTML = `<span title="${j.name}">${j.name.split('/').pop().replace(/_joint$/, '')}</span><input id="${id}" type="range" min="${j.lo}" max="${j.hi}" step="${step}" value="${j.lo}"><output>${j.lo.toFixed(0)} ${j.units}</output>`;
+    const inp = lab.querySelector('input'), out = lab.querySelector('output');
+    inp.oninput = () => { out.textContent = `${(+inp.value).toFixed(j.units === 'deg' ? 0 : 1)} ${j.units}`; send({ type: 'joint', name: j.name, value: +inp.value }); };
+    inp.onpointerdown = () => inp.dataset.busy = '1'; inp.onpointerup = () => delete inp.dataset.busy;
+    jointInputs[j.name] = { inp, out, j }; list.appendChild(lab);
+  }
+}
+function updateJoints(values) {
+  for (const [k, v] of Object.entries(values)) {
+    const e = jointInputs[k]; if (!e || e.inp.dataset.busy) continue;
+    e.inp.value = v; e.out.textContent = `${v.toFixed(e.j.units === 'deg' ? 0 : 1)} ${e.j.units}`;
+  }
 }
 
 function pick(e) {
@@ -149,6 +187,7 @@ function endGrab() { if (!grabbing) return; grabbing = false; grabNode = -1; con
 renderer.domElement.addEventListener('pointerdown', e => {
   if (e.button !== 0) return; const h = pick(e); if (!h) return; script = null;
   if (e.shiftKey) { const dir = new THREE.Vector3().subVectors(h.point, camera.position).normalize(); send({ type: 'poke', node: h.node, dir: dir.toArray(), newtons: +document.getElementById('pf').value }); return; }
+  if (e.altKey) { send({ type: 'hold', node: h.node }); return; }   // a second hand: hold this part where it is
   beginGrab(h.node, h.point);
 });
 renderer.domElement.addEventListener('pointermove', e => {
@@ -169,7 +208,7 @@ document.getElementById('p-lift').onclick = () => lift(0.2, false);
 document.getElementById('p-hang').onclick = () => lift(0.6, true);
 document.getElementById('p-gust').onclick = () => { const d = new THREE.Vector3().subVectors(controls.target, camera.position).setZ(0).normalize(); d.z = 0.6; send({ type: 'gust', dir: d.toArray(), newtons: 1.5, seconds: 0.6 }); };
 document.getElementById('pause').onclick = e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; send({ type: 'pause', value: paused }); };
-document.getElementById('reset').onclick = () => { script = null; endGrab(); send({ type: 'reset' }); };
+document.getElementById('reset').onclick = () => { script = null; endGrab(); Object.keys(holds).forEach(k => setHold(k, false)); send({ type: 'reset' }); };
 for (const w of ['tuned', 'untuned']) document.getElementById('w-' + w).onclick = () => {
   which = w; document.getElementById('w-tuned').classList.toggle('on', w === 'tuned'); document.getElementById('w-untuned').classList.toggle('on', w === 'untuned'); connect();
 };

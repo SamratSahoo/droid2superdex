@@ -28,8 +28,11 @@ class InteractiveSim:
         _init()
         self.simdir = Path(simdir); self.values = values or {}; self.dt = dt
         self.spec = json.loads((self.simdir / 'spec.json').read_text())
-        self.multi = 'assets' in self.spec
+        # every scene except a single cloth goes through SuperDex's own prefab loader (cloth keeps its coarse fast path)
+        self.multi = 'assets' in self.spec or self.spec.get('asset', {}).get('type') not in ('cloth_sheet', 'tshirt')
         self.lock = threading.Lock(); self.grab = None; self.pokes = []; self.paused = False; self.gust = None; self.pin = None
+        self.holds = []                              # parts the user holds in place (a second hand), multi path only
+        self.joints, self.colors, self.focus, self.extent, self.cloth = [], None, None, None, True   # defaults (single cloth path)
         self.drag_k, self.drag_c = 40.0, 0.6        # N/m and N s/m per grabbed node (scaled by the grab size)
         self.objdir = self.simdir / 'obj' if self.multi else self._coarse(max_nodes)
         self.build()
@@ -128,12 +131,53 @@ class InteractiveSim:
             beta = k[:-len('bend')] + 'bend_beta' if k.endswith('bend') else None
             if beta in tun and beta not in self.values: _set_path(pre, tun[beta]['path'], float(v) * tun[beta]['ratio'])
         prefab = sdp.prefab.load_from_json_string(json.dumps(pre), str(self.objdir))
-        pp = sdp.prefab.PrefabParams(); pp.name = 'obj'
+        spawn = json.loads((self.simdir / 'replay.superdex_task').read_text())['resetState'][0]['parentFromSpawn']
+        pp = sdp.prefab.PrefabParams(); pp.name = 'obj'; pp.rotation = spawn.get('rotation', [0, 0, 0, 1]); pp.translation = spawn['translation']
         res = sdp.prefab.add_to_scene(prefab, self.scene, pp)
         by_name = {a['name']: (kind, a) for kind, lst in pre['actors'].items() for a in lst}
-        self.parts, tris, start = [], [], 0
+        colors = self._asset_colors()
+        self.parts, tris, cols, start = [], [], [], 0
+        self.joints = []                     # movable joints: name, articulated actor, index in its pose, range, units
+        def add(part, t):
+            nonlocal start
+            part['start'] = start; self.parts.append(part); tris.append(t + start)
+            cols.append(np.tile(part.get('color', [0.85, 0.75, 0.25]), (part['nv'], 1))); start += part['nv']
         for actor in res.actors:
             name = actor.get_name().split('/', 1)[-1]; kind, a = by_name[name]
+            if kind == 'articulated':
+                links = {self.scene.get_actor(h).get_name().split('/')[-1]: self.scene.get_actor(h) for h in actor.get_nested_link_actors()}
+                k = 0
+                for j, l in zip(a['joints'], a['links']):
+                    jt = j['type']
+                    if jt == 'Free': k += 6
+                    elif jt in ('Revolute', 'Prismatic'):
+                        self.joints.append({'name': f"{name}/{j['name']}", 'actor': actor, 'index': k, 'lo': j['minLimit'][0], 'hi': j['maxLimit'][0],
+                                            'units': 'deg' if jt == 'Revolute' else 'mm'}); k += 1
+                    elif jt == 'Spherical': k += 3
+                    rm = l.get('renderModel') or l.get('shape')
+                    v, t, c = _render_mesh(self.objdir / rm[2:], colors.get(f"{name}/{l['name']}"))
+                    add(dict(kind='link', actor=links[l['name']], name=f"{name}/{l['name']}", rest=v, nv=len(v), color=c), t)
+                continue
+            if kind == 'shell':
+                mj = json.loads((self.objdir / a['shape'][2:]).read_text()); rest = mesh_nodes(mj)
+                t = np.asarray(mj['connectivity'], np.int32).reshape(-1, 3); actor.register_query(sdp.QueryType.NODE_POSITIONS)
+                part = dict(kind='shell', rest=rest, nv=len(rest), color=colors.get(name, [0.85, 0.75, 0.25]))
+            elif kind == 'rod':
+                rest = mesh_nodes(json.loads((self.objdir / a['shape'][2:]).read_text()))
+                radius = (a.get('pointCloudCollider') or {}).get('radius', 0.002); _, t = tube(rest, radius)
+                part = dict(kind='rod', rest=rest, radius=radius, nv=len(rest) * 8, sides=8, color=colors.get(name, [0.08, 0.08, 0.09]))
+            elif kind == 'rigid':
+                if a.get('renderModel'):
+                    rest, t, c = _render_mesh(self.objdir / a['renderModel'][2:], colors.get(name))
+                else:
+                    mj = json.loads((self.objdir / a['shape'][2:]).read_text()); rest = mesh_nodes(mj); c = colors.get(name, [0.7, 0.45, 0.25])
+                    m = mj.get('mesh', mj); el = np.asarray(m['connectivity']).reshape(-1, m.get('nodesPerElement', m.get('element_size', 4)))
+                    t = _tet_surface(el) if el.shape[1] == 4 else el.astype(np.int32)
+                part = dict(kind='rigid', rest=rest, nv=len(rest), color=c)
+            else:
+                raise NotImplementedError(f'interactive viewer: {kind} actors are not supported yet (use SuperDex Studio)')
+            part.update(actor=actor, name=name); add(part, t)
+            continue
             if kind == 'shell':
                 mj = json.loads((self.objdir / a['shape'][2:]).read_text()); rest = mesh_nodes(mj)
                 t = np.asarray(mj['connectivity'], np.int32).reshape(-1, 3); actor.register_query(sdp.QueryType.NODE_POSITIONS)
@@ -149,10 +193,42 @@ class InteractiveSim:
                 part = dict(kind='rigid', rest=rest, nv=len(rest))
             else:
                 raise NotImplementedError(f'interactive viewer: {kind} actors in multi-asset scenes are not supported yet (use SuperDex Studio)')
-            part.update(actor=actor, name=name, start=start); self.parts.append(part); tris.append(t + start); start += part['nv']
-        self.kind = '+'.join(f"{p['name']} ({p['kind']})" for p in self.parts)
-        self.tris = np.concatenate(tris).astype(np.int32); self.rest = np.zeros((start, 3))
+        self.kind = ' + '.join(sorted({f"{p['name'].split('/')[0]} ({p['kind'] if p['kind'] != 'link' else 'object'})" for p in self.parts}))
+        self.tris = np.concatenate(tris).astype(np.int32); self.rest = np.zeros((start, 3)); self.colors = np.concatenate(cols).astype(np.float32)
         self.t = 0.0; self.scene.step(0.0); self._prev = self.positions()
+        x = self._prev; self.focus = ((x.min(0) + x.max(0)) / 2).tolist(); self.extent = float(np.ptp(x, axis=0).max())
+        self.cloth = any(p['kind'] == 'shell' for p in self.parts)
+
+    def _asset_colors(self):
+        """Display colour per actor / link name: object parts from their spec, others from 'rgb' / 'color'."""
+        out = {}
+        for a in (self.spec.get('assets') or [dict(self.spec.get('asset', {}), name='obj')]):
+            n = a.get('name', 'obj'); c = a.get('rgb') or a.get('color')
+            if c is not None: out[n] = _rgb(c)
+            for p in a.get('parts', []):
+                if p.get('color') is not None: out[f"{n}/{p['name']}"] = _rgb(p['color'])
+        return out
+
+    # -- joints (sliders in the viewer) --------------------------------------------------------------------
+    def joint_values(self):
+        out = {}
+        for j in self.joints:
+            q = np.zeros(j['actor'].get_num_dofs(), np.float32); j['actor'].get_articulated_pose(q); v = float(q[j['index']])
+            out[j['name']] = math.degrees(v) if j['units'] == 'deg' else v * 1000
+        return out
+
+    def set_joint(self, name, value):
+        """Move one joint (degrees or mm) by setting the object's joint pose, other joints and the base unchanged."""
+        with self.lock:
+            j = next(x for x in self.joints if x['name'] == name); a = j['actor']
+            v = math.radians(float(value)) if j['units'] == 'deg' else float(value) / 1000
+            v = min(max(v, j['lo']), j['hi'])
+            q = np.zeros(a.get_num_dofs(), np.float32); a.get_articulated_pose(q); q[j['index']] = v
+            a.set_articulated_pose_from_joints(q); a.set_articulated_joint_velocities(np.zeros(a.get_num_dofs(), np.float32))
+
+    def joint_specs(self):
+        conv = lambda j, v: math.degrees(v) if j['units'] == 'deg' else v * 1000
+        return [{'name': j['name'], 'lo': conv(j, j['lo']), 'hi': conv(j, j['hi']), 'units': j['units']} for j in self.joints]
 
     def _part_positions(self, p):
         from scipy.spatial.transform import Rotation as R
@@ -161,6 +237,8 @@ class InteractiveSim:
         if p['kind'] == 'shell':
             x = np.asarray(a.get_node_positions_local(), float).reshape(-1, 3)
             return rot.apply(x) + tr if a.has_root_transform() else x
+        if p['kind'] == 'link':
+            return rot.apply(p['rest']) + tr
         if p['kind'] == 'rod':
             from ..rrd import tube
             n = len(p['rest']); d = np.zeros(3 * n, np.float32); ax = np.zeros(3 * (n - 1), np.float32); a.get_rod_pose(d, ax)
@@ -172,7 +250,7 @@ class InteractiveSim:
         """Combined vertex index -> (part, local node index)."""
         for p in self.parts:
             if p['start'] <= v < p['start'] + p['nv']:
-                k = v - p['start']; return p, (k // p['sides'] if p['kind'] == 'rod' else k)
+                k = v - p['start']; return p, (k // p['sides'] if p['kind'] == 'rod' else 0 if p['kind'] == 'link' else k)
         raise IndexError(v)
 
     def _multi_forces(self):
@@ -183,7 +261,7 @@ class InteractiveSim:
             i = self.parts.index(p); F.setdefault(i, {}); F[i][node] = F[i].get(node, 0) + f
         if self.gust and self.t < self.gust['until']:
             for p in self.parts:
-                nodes = range(len(p['rest'])) if p['kind'] != 'rigid' else [0]
+                nodes = range(len(p['rest'])) if p['kind'] in ('shell', 'rod') else [0]
                 for nd in nodes: add(p, nd, self.gust['f'] / len(nodes))
         elif self.gust: self.gust = None
         if self.grab is not None:
@@ -193,6 +271,8 @@ class InteractiveSim:
                 nodes = g['nodes']; f = f / max(1, len(nodes)) * min(len(nodes), 12)
                 for k in nodes: add(p, int(k), f)
             else: add(p, nd, f)
+        for h in self.holds:   # a hand holding a part: stiff, well-damped spring to where it was taken
+            f = 300.0 * (h['target'] - x[h['node']]) - 6.0 * v[h['node']]; add(h['part'], h['local'], f)
         live = []
         for pk in self.pokes:
             if self.t < pk['until']:
@@ -202,7 +282,7 @@ class InteractiveSim:
 
     def reset(self):
         with self.lock:
-            self.grab = None; self.pokes = []; self.build()
+            self.grab = None; self.pokes = []; self.holds = []; self.build()
 
     # ------------------------------------------------------------------ state
     def positions(self) -> np.ndarray:
@@ -236,6 +316,16 @@ class InteractiveSim:
     def move_grab(self, target):
         with self.lock:
             if self.grab: self.grab['target'] = np.asarray(target, float)
+
+    def toggle_hold(self, node: int):
+        """Hold the touched part where it is (a stiff spring on that point), or let go if it is already held."""
+        with self.lock:
+            if not self.multi: return False
+            p, nd = self._locate(node)
+            held = [h for h in self.holds if h['part'] is p]
+            if held:
+                self.holds = [h for h in self.holds if h['part'] is not p]; p['actor'].clear_external_forces(); return False
+            self.holds.append({'part': p, 'node': node, 'local': nd, 'target': self.positions()[node].copy()}); return True
 
     def release(self):
         with self.lock:
@@ -285,7 +375,7 @@ class InteractiveSim:
                 for i, p in enumerate(self.parts):
                     a, f = p['actor'], F.get(i)
                     if not f: a.clear_external_forces(); continue
-                    if p['kind'] == 'rigid':
+                    if p['kind'] in ('rigid', 'link'):   # a rigid body or one part of an object: force on its centre
                         a.set_external_forces_on_dofs([0, 1, 2], np.sum(list(f.values()), axis=0).tolist()); continue
                     per = 4 if p['kind'] == 'rod' else 3      # rod DOFs are interleaved x, y, z, twist per node
                     idx = np.array(sorted(f)); dofs = (idx[:, None] * per + np.arange(3)).ravel()
@@ -304,6 +394,27 @@ class InteractiveSim:
                 else:
                     self.obj.clear_external_forces()
             self.scene.step(self.dt); self.t += self.dt
+
+
+def _rgb(c):
+    if isinstance(c, str):
+        c = c.lstrip('#'); return [int(c[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    return [float(x) for x in c[:3]]
+
+
+def _render_mesh(path, color=None):
+    """(vertices Z-up, triangles, colour) of a render model (GLB, written Y-up) or a SuperDex shape file."""
+    import trimesh
+    path = Path(path)
+    if path.suffix == '.glb':
+        m = trimesh.load(str(path), force='mesh'); m.apply_transform(trimesh.transformations.rotation_matrix(math.pi / 2, [1, 0, 0]))
+        if color is None:
+            try: color = (np.asarray(m.visual.face_colors[:, :3], float).mean(0) / 255).tolist()
+            except Exception: color = [0.7, 0.7, 0.72]
+        return np.asarray(m.vertices, float), np.asarray(m.faces, np.int32), color
+    from ..rrd import mesh_nodes
+    mj = json.loads(path.read_text()); m = mj.get('mesh', mj)
+    return mesh_nodes(mj), np.asarray(m['connectivity'], np.int32).reshape(-1, 3), color or [0.7, 0.7, 0.72]
 
 
 def _set_path(doc, path, value):

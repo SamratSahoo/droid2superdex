@@ -1,0 +1,68 @@
+{
+ "_comment": "Example 'object' asset: a Lightning / USB-C phone connector (small moulded housing + metal tip).",
+ "type": "object",
+ "category": "phone_connector",
+ "parts": [
+  {
+   "name": "housing",
+   "shape": "rounded_box",
+   "size": [
+    0.015,
+    0.006,
+    0.0085
+   ],
+   "radius": 0.002,
+   "color": [
+    0.07,
+    0.07,
+    0.08
+   ],
+   "density": 1200,
+   "mu": 0.5
+  },
+  {
+   "name": "tip",
+   "parent": "housing",
+   "shape": "rounded_box",
+   "size": [
+    0.0075,
+    0.0015,
+    0.0067
+   ],
+   "radius": 0.0007,
+   "offset": [
+    0.00375,
+    0,
+    0
+   ],
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "density": 4000,
+   "mu": 0.4,
+   "joint": {
+    "type": "fixed",
+    "origin": [
+     0.0075,
+     0,
+     0
+    ]
+   }
+  }
+ ],
+ "mate": {
+  "part": "tip",
+  "origin": [
+   0.0075,
+   0,
+   0
+  ],
+  "axis": [
+   1,
+   0,
+   0
+  ]
+ }
+}

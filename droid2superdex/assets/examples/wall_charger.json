@@ -1,0 +1,163 @@
+{
+ "_comment": "Example 'object' asset: a cube USB wall charger (~28 mm, white) with two US prongs that fold flat into slots on top, and a USB-A port in the +x face. Dimensions are typical, not measured: fit size and colour from the episode. Port 'usb_a' on body: mouth at +x face centre, 12.2 x 4.7 mm opening, 12.4 mm deep.",
+ "type": "object",
+ "category": "wall_charger",
+ "parts": [
+  {
+   "name": "body",
+   "shape": "rounded_box",
+   "size": [
+    0.028,
+    0.028,
+    0.028
+   ],
+   "radius": 0.004,
+   "color": [
+    0.94,
+    0.94,
+    0.93
+   ],
+   "density": 1500,
+   "mu": 0.4,
+   "cut": [
+    {
+     "name": "usb_a",
+     "shape": "box",
+     "size": [
+      0.013,
+      0.0047,
+      0.0122
+     ],
+     "offset": [
+      0.0081,
+      0,
+      0.0
+     ]
+    },
+    {
+     "shape": "box",
+     "size": [
+      0.0168,
+      0.0022,
+      0.0068
+     ],
+     "offset": [
+      0.0,
+      -0.00635,
+      0.0108
+     ]
+    },
+    {
+     "shape": "box",
+     "size": [
+      0.0168,
+      0.0022,
+      0.0068
+     ],
+     "offset": [
+      0.0,
+      0.00635,
+      0.0108
+     ]
+    }
+   ],
+   "ports": [
+    {
+     "name": "usb_a",
+     "origin": [
+      0.014,
+      0,
+      0
+     ],
+     "axis": [
+      -1,
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "prong_l",
+   "parent": "body",
+   "shape": "box",
+   "size": [
+    0.0159,
+    0.0015,
+    0.0063
+   ],
+   "offset": [
+    0.0079,
+    0,
+    -0.0032
+   ],
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "density": 8500,
+   "mu": 0.3,
+   "joint": {
+    "type": "revolute",
+    "origin": [
+     -0.0079,
+     -0.00635,
+     0.014
+    ],
+    "axis": [
+     0,
+     -1,
+     0
+    ],
+    "range": [
+     0,
+     90
+    ],
+    "friction": 0.003,
+    "damping": 0.0002
+   }
+  },
+  {
+   "name": "prong_r",
+   "parent": "body",
+   "shape": "box",
+   "size": [
+    0.0159,
+    0.0015,
+    0.0063
+   ],
+   "offset": [
+    0.0079,
+    0,
+    -0.0032
+   ],
+   "color": [
+    0.78,
+    0.78,
+    0.8
+   ],
+   "density": 8500,
+   "mu": 0.3,
+   "joint": {
+    "type": "revolute",
+    "origin": [
+     -0.0079,
+     0.00635,
+     0.014
+    ],
+    "axis": [
+     0,
+     -1,
+     0
+    ],
+    "range": [
+     0,
+     90
+    ],
+    "friction": 0.003,
+    "damping": 0.0002
+   }
+  }
+ ]
+}
