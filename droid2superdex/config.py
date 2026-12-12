@@ -30,7 +30,7 @@ ANNOTATIONS_URL = f'{GCS}/gresearch/{DROID_PREFIX}/aggregated-annotations-030724
 
 # Slurm: CPU-only jobs must never land on iliad-hgx-1 (the H200 node).
 SLURM_ACCOUNT = os.environ.get('D2S_SLURM_ACCOUNT', 'iliad-satvik')   # user: submit to iliad-satvik (own GPU quota)
-SLURM_PARTITION = os.environ.get('D2S_SLURM_PARTITION', 'iliad')   # iliad-satvik jobs run in the iliad partition
+SLURM_PARTITION = os.environ.get('D2S_SLURM_PARTITION', 'iliad-lo')   # user rule: iliad-lo partition, iliad-satvik account
 SLURM_CPU_EXCLUDE = os.environ.get('D2S_SLURM_CPU_EXCLUDE', 'iliad-hgx-1')
 
 # Cameras: DROID ZED 2 exterior cameras and ZED Mini wrist camera at HD720

@@ -3,7 +3,7 @@
 # usage: envs/serve_ui.sh [PORT] [CPUS]
 PORT=${1:-8765}; CPUS=${2:-16}; HERE=$(cd "$(dirname "$0")/.." && pwd); LOG=${D2S_ROOT:-/iliad/u/$USER/droid2sim}/ui.%j.log
 mkdir -p "$(dirname "$LOG")"
-JID=$(sbatch --parsable -A iliad-satvik -p iliad --exclude=iliad-hgx-1 -c "$CPUS" --mem=64G -t 7-00:00:00 -J d2s_ui -o "$LOG" \
+JID=$(sbatch --parsable -A iliad-satvik -p iliad-lo --exclude=iliad-hgx-1 -c "$CPUS" --mem=64G -t 7-00:00:00 -J d2s_ui -o "$LOG" \
       --wrap "$HERE/envs/python.sh d2s -m droid2superdex.web.app --port $PORT")
 echo "submitted UI job $JID; waiting for a node..."
 for i in $(seq 1 120); do

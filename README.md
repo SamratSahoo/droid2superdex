@@ -48,7 +48,7 @@ export HF_TOKEN=...                               # SAM 3 is a gated model
 |---|---|---|
 | `D2S_TUNER` | `$D2S_REPO/build-fp32/.../superdex_asset_tuner` | asset tuner binary |
 | `D2S_SLURM_ACCOUNT` | `iliad-satvik` | Slurm account |
-| `D2S_SLURM_PARTITION` | `iliad` | Slurm partition |
+| `D2S_SLURM_PARTITION` | `iliad-lo` | Slurm partition (preemptible: long jobs may restart) |
 | `D2S_SLURM_CPU_EXCLUDE` | `iliad-hgx-1` | node that CPU-bound jobs (trials included) must avoid |
 
 ### 4. Python environments
