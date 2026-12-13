@@ -29,6 +29,9 @@ DROID_PREFIX = 'robotics/droid_raw/1.0.1'
 ANNOTATIONS_URL = f'{GCS}/gresearch/{DROID_PREFIX}/aggregated-annotations-030724.json'
 
 # Slurm: CPU-only jobs must never land on iliad-hgx-1 (the H200 node).
+# Claude model that runs the pipeline agent (claude CLI aliases). Opus by default; Fable selectable per run.
+AGENT_MODELS = {'opus': 'Opus', 'fable': 'Fable'}
+AGENT_MODEL = os.environ.get('D2S_AGENT_MODEL', 'opus')
 SLURM_ACCOUNT = os.environ.get('D2S_SLURM_ACCOUNT', 'iliad-satvik')   # user: submit to iliad-satvik (own GPU quota)
 SLURM_PARTITION = os.environ.get('D2S_SLURM_PARTITION', 'iliad-lo')   # user rule: iliad-lo partition, iliad-satvik account
 SLURM_CPU_EXCLUDE = os.environ.get('D2S_SLURM_CPU_EXCLUDE', 'iliad-hgx-1')

@@ -22,7 +22,7 @@
     <section id="results-sec" hidden>
       <div class="rail-head"><h2>Search results</h2><button id="close-results" class="ghost" aria-label="Close results">Close</button></div>
       <div id="search-results" class="lib"></div>
-      <div class="batch"><span id="sel-count">Tick episodes to run several at once</span><button id="run-selected" class="primary" disabled>Run selected</button></div>
+      <div class="batch"><span id="sel-count">Tick episodes to run several at once</span><select class="model-pick batch-model" title="Claude model that runs the pipeline agent" aria-label="Model"><option value="opus" selected>Opus</option><option value="fable">Fable</option></select><button id="run-selected" class="primary" disabled>Run selected</button></div>
     </section>
     <section>
       <div class="rail-head"><h2>Episodes</h2><span id="ws-count" class="dim"></span></div>
@@ -46,6 +46,7 @@
       <p class="ep-task"></p>
     </div>
     <div class="actions">
+      <select class="model-pick run-model" title="Claude model that runs the pipeline agent" aria-label="Model"><option value="opus" selected>Opus</option><option value="fable">Fable</option></select>
       <button class="run primary">Run pipeline</button>
       <button class="stop">Stop</button>
       <a class="viewer btn" target="_blank" rel="noopener">Open interactive asset</a>
@@ -95,7 +96,7 @@
       <div class="scroll"><table class="trials"><thead><tr><th>trial</th><th class="num">IoU</th><th>phases</th><th>valid</th></tr></thead><tbody></tbody></table></div>
     </div>
     <div class="panel">
-      <h3>Agent</h3>
+      <h3>Agent <span class="agent-model dim"></span></h3>
       <div class="feed" aria-live="polite"></div>
       <details class="more"><summary>Notes and jobs</summary><ul class="notes"></ul><div class="scroll"><table class="jobs"><tbody></tbody></table></div></details>
     </div>

@@ -39,7 +39,7 @@ async function showPreview(eid) {
     <div class="head"><div class="title"><h1>${esc(d.instructions[0] || 'DROID episode')}</h1>
       <p class="ep-meta"><span class="ep-id mono">${esc(eid)}</span><span>${esc([d.success ? 'success' : 'failure', d.frames ? d.frames + ' frames' : '', d.building || ''].filter(Boolean).join('  ·  '))}</span></p>
       <p class="ep-task">${d.recorded_task ? 'Recorded task: ' + esc(d.recorded_task) : ''}</p></div>
-      <div class="actions">${d.in_library ? '<button class="open-lib">Open in library</button>' : '<button class="add">Add to library</button>'}<button class="run-pv primary">Run pipeline</button></div></div>
+      <div class="actions">${d.in_library ? '<button class="open-lib">Open in library</button>' : '<button class="add">Add to library</button>'}<select class="model-pick pv-model" title="Claude model that runs the pipeline agent" aria-label="Model"><option value="opus" selected>Opus</option><option value="fable">Fable</option></select><button class="run-pv primary">Run pipeline</button></div></div>
     ${d.instructions.length > 1 ? `<p class="hint">Also annotated as: ${d.instructions.slice(1).map(esc).join(' · ')}</p>` : ''}
     <div class="pv-strips">${Object.entries(d.sheets).map(([c, url]) => `<figure class="pv"><a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="${esc(cams[c] || c)} frames"></a><figcaption>${esc(cams[c] || c)}: 8 evenly spaced frames</figcaption></figure>`).join('')}</div>
   </section>`;
@@ -48,7 +48,7 @@ async function showPreview(eid) {
   $('.open-lib', det)?.addEventListener('click', () => open(eid));
   $('.run-pv', det).onclick = async () => {
     const extra = prompt('Optional extra instructions for this run (leave empty for the standard playbook):', ''); if (extra === null) return;
-    await api(`/api/episode/${u}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instructions: extra }) });
+    await api(`/api/episode/${u}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instructions: extra, model: $('.pv-model', det)?.value || 'opus' }) });
     open(eid);
   };
 }
@@ -60,7 +60,7 @@ function updateSel() {
 }
 $('#run-selected').onclick = async () => {
   if (!confirm(`Start the pipeline on ${selected.size} episode(s)? Each run uses your Claude Code session and Slurm CPU jobs.`)) return;
-  await api('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ episodes: [...selected] }) });
+  await api('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ episodes: [...selected], model: $('.batch-model').value }) });
   selected.clear(); updateSel(); loadWorkspaces();
 };
 
@@ -101,7 +101,7 @@ async function open(eid) {
   $('.run', det).onclick = async () => {
     const extra = prompt('Optional extra instructions for this run (leave empty for the standard playbook):', '');
     if (extra === null) return;
-    await api(`/api/episode/${encodeURIComponent(eid)}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instructions: extra }) });
+    await api(`/api/episode/${encodeURIComponent(eid)}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instructions: extra, model: $('.run-model', det).value }) });
     refresh();
   };
   $('.stop', det).onclick = async () => { if (confirm('Stop the agent? Jobs already on Slurm keep running.')) { await api(`/api/episode/${encodeURIComponent(eid)}/stop`, { method: 'POST' }); refresh(); } };
@@ -269,6 +269,7 @@ async function refresh() {
   // what the operator typed while recording; DROID's annotations occasionally belong to another episode
   $('.ep-task', det).textContent = s.recorded_task ? `Recorded task: ${s.recorded_task}` : '';
   const running = s.agent && s.agent.status === 'running';
+  $('.agent-model', det).textContent = s.agent && s.agent.model ? `· ${s.agent.model}${running ? '' : ' (last run)'}` : '';
   $('.run', det).disabled = running; $('.stop', det).disabled = !running; $('.run', det).textContent = running ? 'Running…' : 'Run pipeline';
   // default stage for the results panel: the one in progress, else the last one done
   if (!selStage || !STAGES.includes(selStage)) {
@@ -280,7 +281,8 @@ async function refresh() {
   loadStage(eid);
   // failed stages: the full message, selectable and copyable. Only re-rendered when it changes, so a selection survives refreshes.
   const se = $('.stage-errors', det), errs = STAGES.filter(k => (s.stages[k] || {}).status === 'failed')
-    .map(k => errorBox(`${k} failed`, [s.stages[k].error, s.stages[k].info].filter(Boolean).join('\n') || 'no message recorded')).join('');
+    .map(k => errorBox(`${k} failed`, [s.stages[k].error, s.stages[k].info].filter(Boolean).join('\n') || 'no message recorded')).join('')
+    + (s.agent && s.agent.status === 'failed' ? errorBox(`Agent run failed (${s.agent.model || 'model'})`, s.agent.error || 'no message recorded') : '');
   if (se.dataset.html !== errs) { se.innerHTML = errs; se.dataset.html = errs; }
   const ex = $('.export', det), canExport = !!(s.videos.sim_tuned && s.videos.sim_untuned);
   if (!ex.dataset.busy) { ex.disabled = !canExport; ex.title = canExport ? 'Download these four videos as one 2×2 MP4' : 'Render the sim videos first'; }

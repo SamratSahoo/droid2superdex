@@ -27,6 +27,9 @@ def prompt(eid: str, extra: str = '') -> str:
 
 
 def start(eid: str, extra: str = '', model: str = None) -> dict:
+    model = model or config.AGENT_MODEL                 # checked before anything is created
+    if model not in config.AGENT_MODELS and not model.startswith('claude-'):
+        raise ValueError(f'unknown model {model!r}: use one of {sorted(config.AGENT_MODELS)} or a full claude-* model name')
     ws = Workspace(eid)
     st = ws.state().get('agent', {})
     if st.get('status') == 'running' and _alive(st.get('pid')):
@@ -36,11 +39,11 @@ def start(eid: str, extra: str = '', model: str = None) -> dict:
            '--mcp-config', str(mcp_config(ws)), '--strict-mcp-config',
            '--append-system-prompt', (config.PKG / 'PLAYBOOK.md').read_text(),
            '--allowedTools', 'mcp__droid2superdex', 'Read', '--permission-mode', 'dontAsk']
-    if model: cmd += ['--model', model]
+    cmd += ['--model', model]
     p = subprocess.Popen(cmd, stdout=open(log, 'a'), stderr=subprocess.STDOUT, cwd=str(ws.dir), start_new_session=True,
                          env=dict(os.environ, D2S_ROOT=str(config.ROOT)))
-    rec = {'status': 'running', 'pid': p.pid, 'started': time.time(), 'log': str(log), 'model': model or 'default'}
-    ws.update(lambda s: s.update(agent=rec)); ws.note('Agent run started (Claude Code headless).')
+    rec = {'status': 'running', 'pid': p.pid, 'started': time.time(), 'log': str(log), 'model': model}
+    ws.update(lambda s: s.update(agent=rec)); ws.note(f'Agent run started (Claude Code headless, model {model}).')
     return rec
 
 
@@ -63,8 +66,28 @@ def status(eid: str) -> dict:
     except FileNotFoundError: return {'status': 'none'}
     st = ws.state().get('agent', {})
     if st.get('status') == 'running' and not _alive(st.get('pid')):
-        st['status'] = 'finished'; st['ended'] = time.time(); ws.update(lambda s: s.update(agent=st))
+        st['status'] = 'finished'; st['ended'] = time.time()
+        err = _run_error(ws)
+        if err: st['status'] = 'failed'; st['error'] = err
+        ws.update(lambda s: s.update(agent=st))
     return st
+
+
+def _run_error(ws) -> str:
+    """Why a finished run failed (e.g. the chosen model's usage limit), from the last result event; '' if it succeeded."""
+    p = ws.path('logs', 'agent.jsonl')
+    if not p.exists(): return 'the agent exited without writing a log'
+    last = None
+    for line in p.read_text(errors='replace').splitlines():
+        try:
+            ev = json.loads(line)
+        except Exception:
+            continue
+        if ev.get('type') == 'result': last = ev
+    if last is None: return 'the agent exited before finishing (no result event; see logs/agent.jsonl)'
+    if last.get('is_error') or last.get('subtype') not in (None, 'success'):
+        return str(last.get('result') or last.get('subtype') or 'error')[:2000]
+    return ''
 
 
 def stop(eid: str) -> dict:

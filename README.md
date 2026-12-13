@@ -47,6 +47,7 @@ export HF_TOKEN=...                               # SAM 3 is a gated model
 | Variable | Default | Purpose |
 |---|---|---|
 | `D2S_TUNER` | `$D2S_REPO/build-fp32/.../superdex_asset_tuner` | asset tuner binary |
+| `D2S_AGENT_MODEL` | `opus` | default model for pipeline runs (`opus` or `fable`; the UI menu overrides it per run) |
 | `D2S_SLURM_ACCOUNT` | `iliad-satvik` | Slurm account |
 | `D2S_SLURM_PARTITION` | `iliad-lo` | Slurm partition (preemptible: long jobs may restart) |
 | `D2S_SLURM_CPU_EXCLUDE` | `iliad-hgx-1` | node that CPU-bound jobs (trials included) must avoid |
@@ -73,7 +74,8 @@ Editors with port forwarding (Cursor, VS Code) pick the port up automatically. O
 ## Pipeline
 
 Search for an episode in the UI, open it and press **Run pipeline** (or tick several and press **Run
-selected**). The UI starts a headless Claude Code session that follows
+selected**); the menu beside the button picks the model that runs it, **Opus** (default) or **Fable**. The UI starts a
+headless Claude Code session that follows
 [`droid2superdex/PLAYBOOK.md`](droid2superdex/PLAYBOOK.md) and calls the stages below as MCP tools. The same stages are
 CLI subcommands:
 

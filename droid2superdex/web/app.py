@@ -171,7 +171,10 @@ def probes_(eid: str):
 @app.post('/api/episode/{eid}/run')
 def run(eid: str, body: dict = None):
     body = body or {}
-    return agent.start(eid, extra=body.get('instructions', ''), model=body.get('model') or None)
+    try:
+        return agent.start(eid, extra=body.get('instructions', ''), model=body.get('model') or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post('/api/episode/{eid}/add')
@@ -190,7 +193,10 @@ def stop(eid: str):
 @app.post('/api/batch')
 def batch(body: dict):
     """Start the pipeline on several episodes at once."""
-    return {e: agent.start(e, extra=body.get('instructions', ''), model=body.get('model') or None) for e in body.get('episodes', [])}
+    try:
+        return {e: agent.start(e, extra=body.get('instructions', ''), model=body.get('model') or None) for e in body.get('episodes', [])}
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get('/api/episode/{eid}/transcript')
