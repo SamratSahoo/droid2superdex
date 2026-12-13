@@ -17,7 +17,7 @@ Spec (all lengths in metres, robot-base frame):
   "support": {"type": "box" | "round" | "none", "z": top height, "center": [x, y], "size": [sx, sy] | "radius": r, "mu": 1.25},
   "material": {...}, "contact": {...},
   "robot":   {"mu_pad": 3.0, "grip_effort": 20, "mount_rot_deg": 90, "contact": {...}},
-             (robot.contact: SuperDex ContactParams for the finger links. Default: a 0.5 mm penalty smoothing band when the
+             (robot.contact: SuperDex ContactParams for the finger links. Default: a 0.2 mm penalty smoothing band when the
               scene has a rigid_box / object / drawer_cabinet, so gripped parts are not entered; engine defaults otherwise.
               grip_effort caps the knuckle torque, but in replay the knuckle sits at its commanded angle, so it rarely binds.)
   ("contact" at spec level is the cloth contact block; rigid assets and object parts take their own "contact".)
@@ -140,9 +140,10 @@ def support(spec, out: Path):
 
 # Finger contact when the scene has a rigid part to grip. With the engine's default 5 mm penalty smoothing band the
 # fingers settle about 2 mm inside a gripped rigid part (the replayed gripper reaches its commanded closure: the knuckle
-# PD torque stays ~0.03 N m, so grip_effort never binds). A 0.5 mm band keeps them outside (charger episode, 129 -> 0
-# bad frames); the band on the object side has no effect. Cloth-only scenes keep the defaults their tuning used.
-GRIP_CONTACT = {'penaltySmoothingHalfDistance': 0.0005}
+# PD torque stays ~0.03 N m, so grip_effort never binds). A 0.2 mm band keeps them outside (charger episode: 129 -> 0
+# bad frames on the charger alone, 143 -> 0 with plug, cable and connector; 0.5 mm still left a 0.5-0.6 mm pinch of the
+# small connector). The band on the object side has no effect. Cloth-only scenes keep the defaults their tuning used.
+GRIP_CONTACT = {'penaltySmoothingHalfDistance': 0.0002}
 RIGID_TYPES = ('rigid_box', 'object', 'drawer_cabinet')
 
 

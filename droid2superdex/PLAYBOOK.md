@@ -70,7 +70,7 @@ frame.
    `rigid_box` asset that the cable joins with `"attach": [{"end": "end", "to": "<brick name>"}]`. Tunables:
    `<cable>.bend` (EI, N m^2), `.linear_density`, `.mu`, `.damping`. Plus
    - **name:** `untuned`, a plausible but deliberately naive material (e.g. bending 100× too stiff);
-   - **robot:** `{"mu_pad": 3.0, "grip_effort": 20}` (rubber pads). Scenes with a rigid part get a 0.5 mm finger contact
+   - **robot:** `{"mu_pad": 3.0, "grip_effort": 20}` (rubber pads). Scenes with a rigid part get a 0.2 mm finger contact
      band automatically, so the fingers do not sink into what they grip; override it with `robot.contact` (SuperDex
      ContactParams keys) only if a gripped part still fails `robot_in_object`. `grip_effort` rarely matters: in replay
      the gripper reaches its commanded closure;
