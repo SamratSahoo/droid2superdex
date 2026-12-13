@@ -196,7 +196,9 @@ def asset_types() -> dict:
     an 'assets' list (see the scene.py docstring, also returned here)."""
     import importlib
     from . import scene as sc
-    out = {'scene_spec': sc.__doc__, 'types': {}, 'examples': {}}
+    from .assets import object as oa
+    out = {'scene_spec': sc.__doc__, 'types': {}, 'examples': {},
+           'contact_keys': list(oa.CONTACT_KEYS), 'robot_finger_contact_default_with_rigid_parts': sc.GRIP_CONTACT}
     for t in sc.BUILDERS:
         mod = importlib.import_module(sc.BUILDERS[t].__module__)
         out['types'][t] = {'required': sc.REQUIRED[t], 'optional': sc.OPTIONAL[t], 'doc': mod.__doc__}

@@ -108,7 +108,9 @@ def make(p, out):
     PL = 0.08 - r                       # posts run from the bar 8 cm back (into the drawer front), so the standoff can be tuned
     json.dump(tet_box([-PL / 2, -ps / 2, -ps / 2], [PL / 2, ps / 2, ps / 2], 0.0025), open(f'{out}/collision/handle_post.mochi.json', 'w'))
 
-    contact = {'coulombFrictionCoefficient': p['mu_handle'], 'penaltyCoefficient': 1e11}
+    from .object import check_contact
+    extra = check_contact(p.get('contact') or {}, 'cabinet')
+    contact = {'coulombFrictionCoefficient': p['mu_handle'], 'penaltyCoefficient': 1e11, **extra}
     m = p['drawer_mass']; com = [tray / 2 - 0.02, 0, (z0 + z1) / 2 - 0.05]
     prefab = {
         '_comment': 'Two-drawer letter filing cabinet recreated from DROID GuptaLab 2023-05-28 17:06:11. '
@@ -132,7 +134,7 @@ def make(p, out):
                 {'name': 'drawer_bottom', 'parentLink': 0, 'colliderType': 'Box', 'mass': m,
                  'centerOfMass': com, 'momentOfInertia': box_inertia(m, [tray, W - 0.05, z1 - z0]),
                  'renderModel': './render/drawer_bottom.glb', 'shape': './collision/drawer_bottom_front.mochi.json',
-                 'contact': {'coulombFrictionCoefficient': 0.5, 'penaltyCoefficient': 1e11}},
+                 'contact': {'coulombFrictionCoefficient': 0.5, 'penaltyCoefficient': 1e11, **extra}},
                 {'name': 'handle_bottom', 'parentLink': 1, 'colliderType': 'Box', 'mass': 0.1,
                  'centerOfMass': [0, 0, 0], 'momentOfInertia': [1e-4, 0, 0, 1e-5, 0, 1e-4],
                  'renderModel': './render/handle_bottom.glb', 'shape': './collision/handle_bottom.mochi.json',

@@ -1,8 +1,13 @@
 """Rigid box (block, box, book...): mass, friction and size are the tunables.
 
-asset params: {"type": "rigid_box", "size": [sx, sy, sz], "mass": kg, "mu": 0.6}
+asset params: {"type": "rigid_box", "size": [sx, sy, sz], "mass": kg, "mu": 0.6, "contact": {...SuperDex ContactParams...}}
 """
 import json, numpy as np, trimesh
+
+
+def rigid_contact(a, mu):
+    from .object import RIGID_CONTACT, check_contact
+    return dict(RIGID_CONTACT, **check_contact(a.get('contact', {}), f"asset {a.get('name', 'obj')}"), coulombFrictionCoefficient=mu)
 
 
 def build(spec, objdir):
@@ -14,7 +19,7 @@ def build(spec, objdir):
     prefab = {'_comment': f'Rigid box {a["size"]} m, {mass} kg (droid2superdex).',
               'actors': {'rigid': [{'name': 'obj', 'shape': './obj.mochi.json', 'renderModel': './obj.glb', 'colliderType': 'Box',
                                     'mass': mass, 'centerOfMass': [0, 0, sz / 2], 'momentOfInertia': I,
-                                    'contact': {'coulombFrictionCoefficient': mu}}]}}
+                                    'contact': rigid_contact(a, mu)}]}}
     tun = {'mass': {'index': 0, 'path': 'actors.rigid[name=obj].mass', 'value': mass, 'lo': 0.02, 'hi': 5.0, 'log': True},
            'mu': {'index': 1, 'path': 'actors.rigid[name=obj].contact.coulombFrictionCoefficient', 'value': mu, 'lo': 0.1, 'hi': 1.5, 'log': False}}
     ov = [{'path': tun[k]['path'], 'value': str(tun[k]['value'])} for k in ('mass', 'mu')]

@@ -16,7 +16,11 @@ Spec (all lengths in metres, robot-base frame):
   "pose":    {"xy": [x, y], "yaw": rad, "z": optional, "gap": 0.002},
   "support": {"type": "box" | "round" | "none", "z": top height, "center": [x, y], "size": [sx, sy] | "radius": r, "mu": 1.25},
   "material": {...}, "contact": {...},
-  "robot":   {"mu_pad": 3.0, "grip_effort": 20, "mount_rot_deg": 90},
+  "robot":   {"mu_pad": 3.0, "grip_effort": 20, "mount_rot_deg": 90, "contact": {...}},
+             (robot.contact: SuperDex ContactParams for the finger links. Default: a 0.5 mm penalty smoothing band when the
+              scene has a rigid_box / object / drawer_cabinet, so gripped parts are not entered; engine defaults otherwise.
+              grip_effort caps the knuckle torque, but in replay the knuckle sits at its commanded angle, so it rarely binds.)
+  ("contact" at spec level is the cloth contact block; rigid assets and object parts take their own "contact".)
   "dt": 0.001 }
 
 Several objects in one scene: replace "asset" + "pose" (+ "material" / "contact") by a list, each with a unique name
@@ -54,8 +58,8 @@ DEFAULT_CONTROLLER = {
 REQUIRED = {'cloth_sheet': ['length', 'width'], 'tshirt': ['body_len', 'body_width', 'sleeve_len'], 'rigid_box': ['size'], 'drawer_cabinet': [],
             'cable': ['length'], 'object': ['parts']}
 OPTIONAL = {'cloth_sheet': ['res'], 'tshirt': ['sleeve_angle', 'armhole', 'res', 'layer_gap', 'fold_lengthwise', 'fold_radius', 'neck_width', 'shoulder_width'],
-            'rigid_box': ['mass', 'mu', 'rgb'], 'drawer_cabinet': ['W', 'H', 'D', 'split', 'h_handle', 'drawer_mass', 'coulomb', 'viscous', 'travel', 'mu_handle'],
-            'cable': ['radius', 'res', 'shape', 'coil_radius', 'path', 'attach'], 'object': ['category', 'fixed_to_world', 'probes']}
+            'rigid_box': ['mass', 'mu', 'rgb', 'contact'], 'drawer_cabinet': ['W', 'H', 'D', 'split', 'h_handle', 'drawer_mass', 'coulomb', 'viscous', 'travel', 'mu_handle', 'contact'],
+            'cable': ['radius', 'res', 'shape', 'coil_radius', 'path', 'attach'], 'object': ['category', 'fixed_to_world', 'probes', 'contact']}
 BUILDERS = {'cloth_sheet': cloth.build, 'tshirt': shirt.build, 'rigid_box': rigid.build, 'drawer_cabinet': cabinet.build, 'cable': cable.build,
             'object': objasset.build}
 
@@ -134,12 +138,28 @@ def support(spec, out: Path):
             'scene': {'description': f'{s["type"]} support surface, DROID robot base frame', 'gravity': [0, 0, -9.81]}}
 
 
+# Finger contact when the scene has a rigid part to grip. With the engine's default 5 mm penalty smoothing band the
+# fingers settle about 2 mm inside a gripped rigid part (the replayed gripper reaches its commanded closure: the knuckle
+# PD torque stays ~0.03 N m, so grip_effort never binds). A 0.5 mm band keeps them outside (charger episode, 129 -> 0
+# bad frames); the band on the object side has no effect. Cloth-only scenes keep the defaults their tuning used.
+GRIP_CONTACT = {'penaltySmoothingHalfDistance': 0.0005}
+RIGID_TYPES = ('rigid_box', 'object', 'drawer_cabinet')
+
+
+def finger_contact(spec) -> dict:
+    rb = spec.get('robot', {})
+    if 'contact' in rb: return objasset.check_contact(rb['contact'], 'robot')
+    return dict(GRIP_CONTACT) if any(a.get('type') in RIGID_TYPES for a in asset_list(spec)) else {}
+
+
 def robot(spec, out: Path):
     rb = spec.get('robot', {}); (out / 'bots').mkdir(exist_ok=True)
-    g = json.load(open(config.DROID_BOTS / '2f_85_base.superdex_bot'))
+    g = json.load(open(config.DROID_BOTS / '2f_85_base.superdex_bot')); fc = finger_contact(spec)
     for l in g['links']:
         l.pop('layer', None)
-        if rb.get('mu_pad') and l['name'].endswith('finger_tip_link'): l['contact'] = {'coulombFrictionCoefficient': rb['mu_pad']}
+        if 'finger' in l['name'] and fc:   # finger and fingertip links (see object.CONTACT_KEYS)
+            l['contact'] = dict(l.get('contact', {}), **fc)
+        if rb.get('mu_pad') and l['name'].endswith('finger_tip_link'): l['contact'] = dict(l.get('contact', {}), coulombFrictionCoefficient=rb['mu_pad'])
     json.dump(g, open(out / 'bots/2f_85_droid.superdex_bot', 'w'), indent=1)
     arm = json.load(open(config.DROID_BOTS / 'fr3_v2_2f_85_droid.superdex_bot'))
     j = arm['modifications'][0]['AttachBot']
@@ -293,7 +313,8 @@ def _build_multi(spec: dict, out: Path):
     for a in assets:
         n = a['name']; _check_asset(a, f'asset {n!r}')
         if 'pose' not in a or 'xy' not in a['pose']: raise ValueError(f'asset {n!r} needs pose.xy (and yaw) in the robot base frame')
-        sub = {'asset': {k: v for k, v in a.items() if k not in ('name', 'pose', 'material', 'contact')},
+        # a rigid asset's 'contact' is SuperDex ContactParams for its own parts; for cloth it is the cloth contact block
+        sub = {'asset': {k: v for k, v in a.items() if k not in ('name', 'pose', 'material') and (k != 'contact' or a['type'] in RIGID_TYPES)},
                'material': a.get('material', spec.get('material', {})), 'contact': a.get('contact', spec.get('contact', {}))}
         d = out / 'obj' / n; d.mkdir(parents=True)
         r = BUILDERS[a['type']](sub, d)
@@ -358,6 +379,11 @@ def build(ws: Workspace, spec: dict) -> Path:
     (out / '.superdex_root').write_text(json.dumps({'@bots': str(config.ASSETS / 'bots'), '@prefabs': str(config.ASSETS / 'prefabs')}))
     multi = is_multi(spec)
     none = not multi and spec['asset']['type'] == 'none'          # bot-only replay (no object)
+    if 'contact' in spec and not any(a.get('type') in CLOTH_TYPES for a in asset_list(spec)):
+        raise ValueError("spec-level 'contact' is the cloth contact block and this scene has no cloth: put rigid contact "
+                         "parameters on the asset ('contact'), an object part ('parts[].contact') or the robot fingers ('robot.contact')")
+    bad = sorted(set(spec.get('robot', {})) - {'mu_pad', 'grip_effort', 'mount_rot_deg', 'contact'})
+    if bad: raise ValueError(f"unknown robot keys {bad}; valid: mu_pad, grip_effort, mount_rot_deg, contact")
     if not multi and (spec.get('constraints') or spec.get('asset', {}).get('attach')):
         raise ValueError("'constraints' and cable 'attach' join assets: use a multi-asset spec ('assets': [...])")
     if not none and not multi:

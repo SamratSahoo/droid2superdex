@@ -29,6 +29,9 @@ welds it to the world instead (only for furniture that does not move in the epis
 
 Collision: every part collides through an SDF of its own triangle mesh (cuts included), subdivided to <= 1.5 mm
 edges so the SDF resolves features such as a port. Mass and inertia follow from the shape and density (or "mass").
+Contact: "mu" sets a part's friction. "contact" on a part (or on the asset, for all parts) sets any SuperDex
+ContactParams field (CONTACT_KEYS below, e.g. penaltyCoefficient, penaltySmoothingHalfDistance); unknown keys are an
+error. How deep the robot's fingers sit in a gripped part is set by the fingers' contact (robot.contact), not the part's.
 """
 import json, math, numpy as np, trimesh
 from scipy.spatial.transform import Rotation as R
@@ -125,6 +128,28 @@ def mate(a):
     d = np.asarray(m['axis'], float); return frames(a)[m['part']] + np.asarray(m['origin'], float), d / np.linalg.norm(d)
 
 
+# SuperDex ContactParams fields (mochi_core/contact/contact_params.h). Anything else is refused rather than silently ignored.
+RIGID_CONTACT = {}   # set from the contact-depth experiments below
+CONTACT_KEYS = ('penaltyCoefficient', 'penaltySmoothingHalfDistance', 'penaltyThresholdDefault', 'penaltyThresholdExtraPadding',
+                'collidingPenaltyThresholdPadding', 'frictionWithColliderNormal', 'maxAlignmentNormals', 'alignmentSmoothingFraction',
+                'viscousFrictionCoefficient', 'coulombFrictionCoefficient', 'preferElastoPlasticFriction', 'frictionFalloffVel',
+                'preslidingDisplacement', 'normalViscousDampingCoefficient', 'distanceErrorBound', 'objScale', 'collidingPenaltyLengthScale')
+
+
+def check_contact(c: dict, where: str) -> dict:
+    bad = sorted(set(c) - set(CONTACT_KEYS))
+    if bad: raise ValueError(f'{where}: unknown contact keys {bad}; valid keys: {list(CONTACT_KEYS)}')
+    return dict(c)
+
+
+def contact_block(p: dict, a: dict) -> dict:
+    """Link contact for a part: rigid-contact defaults, then the asset's 'contact', then the part's; 'mu' sets friction."""
+    c = dict(RIGID_CONTACT); c.update(check_contact(a.get('contact', {}), f"asset {a.get('name')}"))
+    c.update(check_contact(p.get('contact', {}), f"part {p.get('name')}")); c.setdefault('coulombFrictionCoefficient', float(p.get('mu', 0.5)))
+    if 'mu' in p: c['coulombFrictionCoefficient'] = float(p['mu'])
+    return c
+
+
 def build(spec, objdir):
     from ..scene import save_glb
     a = spec['asset']; parts = a['parts']; names = [p['name'] for p in parts]
@@ -155,7 +180,7 @@ def build(spec, objdir):
         vol = float(m.volume); dens = float(p['mass']) / vol if 'mass' in p else float(p.get('density', 1000.0))
         link = {'name': n, 'parentLink': -1 if not p.get('parent') else [q['name'] for q in order].index(p['parent']),
                 'colliderType': 'Sdf', 'density': dens, 'shape': f'./collision/{n}.mochi.json', 'renderModel': f'./render/{n}.glb',
-                'contact': {'coulombFrictionCoefficient': float(p.get('mu', 0.5))}}
+                'contact': contact_block(p, a)}
         if not p.get('parent'):
             j = {'name': f'{n}_joint', 'type': 'Hard' if a.get('fixed_to_world') else 'Free'}
             link['parentJointFromLink'] = {'translation': [0, 0, lift]}
