@@ -123,18 +123,18 @@ def stage_view(ws: Workspace, stage: str) -> dict:
     elif stage in ('baseline', 'tune'):
         from .. import tune
         res = [r for r in tune.results(ws) if r.get('score') is not None][:8]
-        items.append({'kind': 'table', 'title': 'Best trials (ranked)', 'columns': ['trial', 'IoU', 'realism penalty', 'objective', 'coverage', 'valid'],
-                      'rows': [[r['trial'], r['score'], (r.get('realism') or {}).get('penalty', '–'), r.get('objective', '–'), r.get('coverage'),
+        items.append({'kind': 'table', 'title': 'Best trials (ranked)', 'columns': ['run #', 'trial', 'IoU', 'realism penalty', 'objective', 'coverage', 'valid'],
+                      'rows': [[f"#{r.get('iteration', '?')}", r['trial'], r['score'], (r.get('realism') or {}).get('penalty', '–'), r.get('objective', '–'), r.get('coverage'),
                                 {True: 'pass', False: 'fail', None: '–'}[(r.get('validation') or {}).get('valid')]] for r in res]})
         imgs = [{'url': _url(ws, p), 'caption': p.stem.replace('overlay_', '') + ': sim outline red, SAM object cyan'}
                 for p in _latest(list(ws.path('renders').glob('overlay_*.jpg')) if ws.path('renders').exists() else [], 6) if p.stem != 'overlay_botonly']
         if imgs: items.append({'kind': 'images', 'title': 'Latest overlays', 'images': imgs})
     elif stage == 'validate':
         from .. import tune
-        rows = [[r['trial'], r['validation']['frames_checked'], len(r['validation']['bad_frames']),
+        rows = [[f"#{r.get('iteration', '?')}", r['trial'], r['validation']['frames_checked'], len(r['validation']['bad_frames']),
                  ', '.join(f'{k} {v}' for k, v in (r['validation'].get('summary') or {}).items() if v) or 'clean']
                 for r in tune.results(ws) if r.get('validation')][:12]
-        items.append({'kind': 'table', 'title': 'Penetration checks', 'columns': ['trial', 'frames', 'bad frames', 'failures'], 'rows': rows})
+        items.append({'kind': 'table', 'title': 'Penetration checks', 'columns': ['run #', 'trial', 'frames', 'bad frames', 'failures'], 'rows': rows})
     elif stage == 'render':
         vids = [[k, Path(v).name] for k, v in (s.get('artifacts') or {}).items() if str(v).endswith('.mp4') and Path(v).exists()]
         items.append({'kind': 'table', 'title': 'Videos (played above; Export video downloads the 2×2)', 'columns': ['video', 'file'], 'rows': vids})

@@ -160,6 +160,7 @@ function drawPlayhead(frac) {
 }
 
 // ------------------------------------------------------------ stage results
+let trialSort = 'rank';
 let selStage = null, stageKey = '';
 async function loadStage(eid) {
   const stage = selStage; let d;
@@ -310,13 +311,20 @@ async function refresh() {
       <span class="v">${fmt(t, 2)} ${d == null ? '' : `<span class="${d >= 0 ? 'gain' : 'loss'}">${d >= 0 ? '+' : ''}${fmt(d, 2)}</span>`}</span></div>`;
   }).join('') : '<p class="dim">Appears once a tuned and an untuned run are rendered.</p>';
   const best = b.tuned;
-  $('.trials tbody', det).innerHTML = (s.results || []).length ? (s.results || []).map(r => {
+  // sort: ranked (best first, the server's order) or by run # (latest first); click the run # header to switch
+  const th = $('.trials th.iter-h', det); th.textContent = trialSort === 'iter' ? 'run # ▾' : 'run #';
+  th.onclick = () => { trialSort = trialSort === 'iter' ? 'rank' : 'iter'; refresh(); };
+  const rows = trialSort === 'iter' ? [...(s.results || [])].sort((a, b) => (b.iteration || 0) - (a.iteration || 0)) : (s.results || []);
+  $('.trials-sort', det).textContent = trialSort === 'iter' ? 'latest first' : 'best first, then the 10 most recent';
+  $('.trials tbody', det).innerHTML = rows.length ? rows.map(r => {
     const v = r.validation ? (r.validation.valid ? '<span style="color:var(--ok)">pass</span>' : `<span style="color:var(--bad)">${r.validation.bad_frames.length} bad</span>`) : '';
     const ph = Object.entries(r.phases || {}).map(([k, x]) => `${k} ${x}`).join(', ');
     const err = r.status && r.status !== 'ok' ? [`trial ${r.trial}: ${r.status}`, r.error, r.stderr].filter(Boolean).join('\n') : '';
     const errBtn = err ? `<button class="copy-err" type="button" data-copy="${esc(err)}" title="${esc(err.slice(0, 400))}">Copy error</button>` : '';
-    return `<tr class="${r.trial === best ? 'best' : ''}"><td class="mono" title="${esc(JSON.stringify(r.values || {}))}">${esc(r.trial)}</td><td class="num">${r.score != null ? fmt(r.score) : esc(r.status)}${errBtn}</td><td>${esc(ph)}</td><td>${v}</td></tr>`;
-  }).join('') : '<tr><td colspan="4" class="dim">No trials yet.</td></tr>';
+    const when = r.started ? new Date(r.started * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+    const it = r.iteration ? `<td class="num iter" title="Trial ${r.iteration} of ${r.n_trials}, started ${esc(when)}">#${r.iteration}<span class="dim">${esc(when)}</span></td>` : '<td></td>';
+    return `<tr class="${r.trial === best ? 'best' : ''}">${it}<td class="mono" title="${esc(JSON.stringify(r.values || {}))}">${esc(r.trial)}</td><td class="num">${r.score != null ? fmt(r.score) : esc(r.status)}${errBtn}</td><td>${esc(ph)}</td><td>${v}</td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="dim">No trials yet.</td></tr>';
   $('.notes', det).innerHTML = (s.notes || []).slice(-30).reverse().map(n => `<li><span class="dim">${esc(new Date(n.t * 1000).toLocaleString())}</span> ${esc(n.text)}</li>`).join('');
   $('.jobs tbody', det).innerHTML = (s.jobs || []).slice(-25).reverse().map(j => `<tr><td class="mono">${esc(j.name)}</td><td>${esc(j.kind)}</td><td>${esc(j.status)}</td><td class="mono">${esc(j.slurm || j.pid || '')}</td></tr>`).join('');
   let ev = []; try { ev = await api(`/api/episode/${encodeURIComponent(eid)}/transcript?since=${tsince}`); } catch {}

@@ -102,7 +102,9 @@ def episodes():
 @app.get('/api/episode/{eid}')
 def episode(eid: str):
     ws = _ws(eid); s = ws.state(); s['agent'] = agent.status(eid); s['jobs'] = jobs.job_table(ws)[-40:]
-    s['results'] = tune.results(ws)[:30]
+    rs = tune.results(ws); top = rs[:30]; names = {r['trial'] for r in top}
+    # the best 30, plus the 10 most recent so new trials are visible even when they rank low
+    s['results'] = top + [r for r in sorted(rs, key=lambda r: -r['iteration']) if r['trial'] not in names][:10]
     s['videos'] = {k: f'/api/episode/{eid}/file?path={Path(v).relative_to(ws.dir)}' for k, v in s.get('artifacts', {}).items()
                    if str(v).endswith('.mp4') and Path(v).exists()}
     return s

@@ -259,3 +259,6 @@ button.copy-err { margin-left: 6px; }
 .probe-asset:first-child { margin-top: 0; }
 select.model-pick { height: 30px; padding: 0 8px; border-radius: var(--radius); border: 1px solid var(--line-2); background: var(--panel-2); color: var(--text); font: inherit; }
 .agent-model { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.trials td.iter { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trials td.iter span { display: block; font-size: 0.8em; }
+.trials th.iter-h { cursor: pointer; }

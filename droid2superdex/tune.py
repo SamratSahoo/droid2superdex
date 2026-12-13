@@ -51,7 +51,7 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
         res = {'trial': trial, 'status': 'error', 'stderr': out.stderr[-2000:]}
         tdir.mkdir(parents=True, exist_ok=True); (tdir / 'result.json').write_text(json.dumps(res, indent=1)); return res
     raw = Path(js['runDir']); raw.rename(tdir)
-    res = {'trial': trial, 'spec': spec_name, 'values': values or {}, 'status': js['status'], 'sim_wall_s': round(time.time() - t0), 'run': str(tdir), 'duration': duration}
+    res = {'trial': trial, 'spec': spec_name, 'values': values or {}, 'status': js['status'], 'started': round(t0, 1), 'sim_wall_s': round(time.time() - t0), 'run': str(tdir), 'duration': duration}
     if js['status'] == 'ok' and scene_mod.asset_list(spec):
         frames = list(range(0, ws.n_frames(), stride))
         if duration: frames = [f for f in frames if ws.episode()['t'][f] + config.REPLAY_OFFSET_S < duration - 0.05]
@@ -130,6 +130,15 @@ def results(ws: Workspace, spec_name: str = None) -> list:
     out = []
     for f in sorted(ws.path('runs').glob('*/result.json')):
         r = json.loads(f.read_text())
+        if not r.get('started'):   # older results: the tuner writes tuner.resolved.json when the trial starts
+            st = [p.stat().st_mtime for p in (f.parent / 'tuner.resolved.json', f.parent / 'summary.json', f) if p.exists()]
+            r['started'] = round(min(st), 1)
+        out.append(r)
+    # iteration: the order trials were started in, over all of the episode's trials (1 = first)
+    for i, r in enumerate(sorted(out, key=lambda r: r['started']), 1):
+        r['iteration'] = i; r['n_trials'] = len(out)
+    rows, out = out, []
+    for r in rows:
         if spec_name and r.get('spec') != spec_name: continue
         pf = r.pop('per_frame', None) or {}
         r['coverage'] = round((max(map(int, pf)) + 1) / ws.n_frames(), 2) if pf else 0.0   # share of the episode simulated
