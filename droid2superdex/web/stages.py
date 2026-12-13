@@ -120,6 +120,11 @@ def stage_view(ws: Workspace, stage: str) -> dict:
                          f"{sup.get('type', '–')} z {sup.get('z', '–')}" + (f" r {sup['radius']}" if 'radius' in sup else ''), sup.get('mu', '–'),
                          ', '.join(f'{k} {v}' for k, v in m.items()) or '–'])
         items.append({'kind': 'table', 'title': 'Scene specs (latest first)', 'columns': ['spec', 'asset', 'support', 'support μ', 'material'], 'rows': rows})
+        # previews of the most recently built scene: joints over their range, close-ups of every connection
+        built = _latest([d for d in ws.path('sim').glob('v_*') if (d / 'preview').is_dir()] if ws.path('sim').exists() else [], 1)
+        if built:
+            imgs = [{'url': _url(ws, f), 'caption': f"{built[0].name[2:]}: {f.stem.replace('_', ' ')}"} for f in sorted((built[0] / 'preview').glob('*.png'))]
+            if imgs: items.append({'kind': 'images', 'title': f'Build previews ({built[0].name[2:]})', 'images': imgs})
     elif stage in ('baseline', 'tune'):
         from .. import tune
         res = [r for r in tune.results(ws) if r.get('score') is not None][:8]

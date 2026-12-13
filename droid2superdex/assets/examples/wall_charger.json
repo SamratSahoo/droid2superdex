@@ -1,5 +1,5 @@
 {
- "_comment": "Example 'object' asset: a cube USB wall charger (~28 mm, white) with two US prongs that fold flat into slots on top, and a USB-A port in the +x face. Dimensions are typical, not measured: fit size and colour from the episode. Port 'usb_a' on body: mouth at +x face centre, 12.2 x 4.7 mm opening, 12.4 mm deep.",
+ "_comment": "Example 'object' asset: a cube USB wall charger (~28 mm, white) with two US prongs that fold flat into slots on top (unfolded: pointing up, end_dir), and a USB-A port in the +x face. Dimensions are typical, not measured: fit size and colour from the episode. Port 'usb_a' on body: mouth at +x face centre, 12.2 x 4.7 mm opening, 12.4 mm deep.",
  "type": "object",
  "category": "wall_charger",
  "parts": [
@@ -37,12 +37,12 @@
     {
      "shape": "box",
      "size": [
-      0.0168,
+      0.0246,
       0.0022,
       0.0068
      ],
      "offset": [
-      0.0,
+      -0.0025,
       -0.00635,
       0.0108
      ]
@@ -50,12 +50,12 @@
     {
      "shape": "box",
      "size": [
-      0.0168,
+      0.0246,
       0.0022,
       0.0068
      ],
      "offset": [
-      0.0,
+      -0.0025,
       0.00635,
       0.0108
      ]
@@ -115,7 +115,12 @@
      90
     ],
     "friction": 0.003,
-    "damping": 0.0002
+    "damping": 0.0002,
+    "end_dir": [
+     0,
+     0,
+     1
+    ]
    }
   },
   {
@@ -156,7 +161,12 @@
      90
     ],
     "friction": 0.003,
-    "damping": 0.0002
+    "damping": 0.0002,
+    "end_dir": [
+     0,
+     0,
+     1
+    ]
    }
   }
  ]

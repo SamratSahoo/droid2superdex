@@ -3,14 +3,17 @@
 asset params: {"type": "cable", "length": 1.2, "radius": 0.0018, "res": 0.01,
                "shape": "coil" | "line" | "path",
                "coil_radius": 0.04,            (coil: innermost loop radius; loops spiral outwards, side by side)
-               "path": [[x, y], ...],          (path: centreline in the asset frame, resampled to `res`)
+               "path": [[x, y], ...],          (path: centreline in the asset frame, resampled to `res`; [x, y, z] keeps heights)
                "attach": [{"end": "start" | "end", "to": "<rigid asset name>"}]}   (multi-asset scenes only)
 
 The centreline lies flat on the support (z = radius in the asset frame). A coil is an Archimedean spiral whose
 loops sit one cable diameter (+10 %) apart, so the initial shape has no self-contact. `attach` joins a cable end to
-a rigid asset (a plug or charger brick) at the pose it is built in: the end node is tied to the body and the end
-element's orientation is held relative to it, as a cord moulded into its plug. Place the rigid asset so the end
-touches it.
+a rigid asset or an object part (a plug, a connector, a charger brick): the build moves that end of the centreline to
+the point where the cord leaves the part, runs it straight out of the face for a short lead, then eases it down to
+the support, and ties the end node and end-element orientation to the part (a cord moulded into its plug). The exit
+point is the object's "cable_exit" {"part", "origin", "axis" (outward)} if given; otherwise the back of a connector
+(opposite its "mate" axis) or, for other parts, the face toward the cable. The traced path only has to end near
+the part: the build fails if it ends more than 5 cm away.
 """
 import json, math, numpy as np
 
@@ -39,6 +42,10 @@ def centerline(a):
         pts -= pts.mean(0)                                             # asset origin at the coil centre
     elif shape == 'path':
         p = np.asarray(a['path'], float)
+        if p.shape[1] == 3:                                            # 3D centreline (e.g. ends lifted to a plug): kept as given
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+            n = max(2, int(math.ceil(s[-1] / res)) + 1); sq = np.linspace(0, s[-1], n)
+            return np.c_[[np.interp(sq, s, p[:, k]) for k in range(3)]].T
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
         n = max(2, int(math.ceil(s[-1] / res)) + 1); sq = np.linspace(0, s[-1], n)
         pts = np.c_[np.interp(sq, s, p[:, 0]), np.interp(sq, s, p[:, 1])]

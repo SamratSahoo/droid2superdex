@@ -200,7 +200,12 @@ asset's spec can add object-specific probes (`"probes": [...]`) with known range
 
 **Validity:** on every frame, no cloth self-intersection, no cloth inside a robot link, no finger edge through
 the cloth, no cloth or cable below the support surface, and no robot geometry inside a rigid part or object part
-(or the reverse) by more than 0.5 mm. Scenes with a rigid part give the robot's fingers a 0.2 mm contact smoothing
+(or the reverse) by more than 0.5 mm.
+
+**Build checks:** every build sweeps each object joint over its range (no part through another part or the
+support; optional `end_dir` states where a part should point at the end of its range), rejects assets overlapping
+at spawn, and starts every attached cable where the cord leaves its part. It writes previews to
+`sim/v_<spec>/preview/` (joints at start / middle / end, connection close-ups), shown in the UI's build stage. Scenes with a rigid part give the robot's fingers a 0.2 mm contact smoothing
 band (the engine default, 5 mm, lets a closing gripper settle about 2 mm inside what it holds); override it with
 `robot.contact`.
 

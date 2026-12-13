@@ -63,6 +63,14 @@ frame.
      them; say in a note which properties are measured, tuned or assumed from the object class.
    - Every build is loaded once by the tuner; unknown fields or constraint kinds fail the build, so fix the spec
      rather than work around it.
+   - **Mechanisms move the real way.** Give each hinge or slider an `end_dir` (where the part points at the top of
+     its range) from what the object does; the build sweeps every joint and fails if a part passes through another
+     part or the table, and says whether the reversed axis is clear. Folding parts need the recess they fold into.
+   - **Connections are physical.** A cable `attach` starts the cable where the cord leaves the part (`cable_exit`,
+     or by default the back of a connector / the face toward the cable); trace the path to end next to the part.
+   - **Gate before baseline:** `Read` every image in the build's `info.previews` (joints at start / middle / end,
+     close-ups of every connection) next to the wrist frames. Check that each part moves the way the real one does
+     and that every cable meets its plug with no gap. Note what you checked; fix and rebuild on any mismatch.
    Then `save_scene_spec` with the object's asset (or, when the episode handles several objects together,
    an `assets` list: each with a unique `name` and its own `pose`; tunables then read `<name>.<param>`, and the
    segment prompt should cover all of them, since scoring compares every asset against one object mask). Cables

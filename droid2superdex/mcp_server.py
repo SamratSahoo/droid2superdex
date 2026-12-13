@@ -123,7 +123,12 @@ def fit_round_table(episode: str, z: float) -> dict:
 # ---------------------------------------------------------------- scenes and trials
 @tool
 def save_scene_spec(episode: str, spec_json: str) -> dict:
-    """Save a scene spec (JSON string; see droid2superdex/scene.py docstring) and build it. Returns tunables and mesh info."""
+    """Save a scene spec (JSON string; see droid2superdex/scene.py docstring) and build it. Returns tunables and mesh info,
+    including per-joint motion ('points at <lo>' / 'points at <hi>'), cable attachments (how far each end was moved to
+    reach its part) and 'previews': PNGs of every joint at the start / middle / end of its range and close-ups of every
+    connection. Read the previews and compare them with the wrist frames before running trials. The build fails if a
+    joint drives a part into another part or the support, if assets overlap at spawn, or if a cable ends far from
+    the part it is attached to."""
     from . import scene
     ws = Workspace(episode); spec = json.loads(spec_json); tune.save_spec(ws, spec); out = scene.build(ws, spec)
     return {'scene': str(out), 'tunables': json.loads((out / 'tunables.json').read_text()), 'info': json.loads((out / 'obj/info.json').read_text())}

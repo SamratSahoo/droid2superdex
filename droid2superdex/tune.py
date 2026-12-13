@@ -19,6 +19,16 @@ def save_spec(ws: Workspace, spec: dict) -> Path:
     p = spec_path(ws, spec['name']); p.write_text(json.dumps(spec, indent=1)); return p
 
 
+def trial_name(spec_name: str, values: dict = None) -> str:
+    """'<spec>__<key><value>_...'. Long names end in a short hash of the full values instead of being cut off, so
+    two different material sets never share a name (an older cut-off name could)."""
+    body = '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))
+    if len(body) > 120:
+        import hashlib
+        body = body[:110] + '_h' + hashlib.sha1(body.encode()).hexdigest()[:8]
+    return f'{spec_name}__' + body
+
+
 def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = None, duration: float = None,
               validate=False, keep_rrd=False, stride=6) -> dict:
     """Build (if needed) + run + score one trial in this process. Returns the result dict."""
@@ -39,7 +49,7 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
         if beta and beta in tun:
             sets += ['--set', f'prefabOverrides[{tun[beta]["index"]}].value={float(v) * tun[beta]["ratio"]}']
     if duration: sets += ['--set', f'run.duration={duration}']
-    trial = trial or f'{spec_name}__' + '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))[:120]
+    trial = trial or trial_name(spec_name, values)
     tdir = ws.path('runs', trial)
     if tdir.exists(): shutil.rmtree(tdir)
     t0 = time.time()
@@ -67,7 +77,7 @@ def run_trial(ws: Workspace, spec_name: str, values: dict = None, trial: str = N
 
 
 def submit_trial(ws: Workspace, spec_name: str, values: dict = None, where='slurm', duration=None, validate=False, keep_rrd=False, cpus=8) -> dict:
-    trial = f'{spec_name}__' + '_'.join(f'{k}{v}' for k, v in sorted((values or {}).items()))[:120]
+    trial = trial_name(spec_name, values)
     for rec in reversed(ws.state().get('jobs', [])):   # same trial already queued or running: reuse it (two runs would race on runs/<trial>)
         if rec.get('name') == trial and jobs.status(rec) in ('pending', 'running', 'configuring'):
             return dict(rec, note='already running; not resubmitted')

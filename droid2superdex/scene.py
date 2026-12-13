@@ -41,7 +41,7 @@ keys are '<name>.<param>' (e.g. "towel.bend", "box.mass"). Scoring renders every
 validation checks each deformable; probes test each cloth asset (pass its name). The interactive viewer is
 single-asset only for now.
 """
-import json, math, os, shutil, numpy as np, trimesh
+import json, math, os, shutil, time, numpy as np, trimesh
 from pathlib import Path
 from scipy.spatial.transform import Rotation as R
 from . import config
@@ -297,6 +297,105 @@ def _resolve_inserts(assets, sup_z):
         a['pose'] = {'xy': [float(pos[0]), float(pos[1])], 'z': float(pos[2]), 'yaw': float(yaw), 'inserted_into': ins['into']}
 
 
+def _asset_world(a, sup_z):
+    """(scipy Rotation, translation) of an asset frame in the world, from its (resolved) pose."""
+    pz = a['pose'].get('z', sup_z + a['pose'].get('gap', 0.002))
+    return R.from_euler('z', a['pose'].get('yaw', 0.0)), np.array(list(a['pose']['xy']) + [pz], float)
+
+
+def _part_mesh_asset(a, part):
+    """A rigid part's collision mesh in its asset frame (joints at zero)."""
+    if a['type'] == 'object': return objasset.posed(a)[part]
+    sx, sy, sz = a['size']; m = trimesh.creation.box(extents=[sx, sy, sz]); m.apply_translation([0, 0, sz / 2]); return m
+
+
+def _cable_exit(by, to, toward_world, sup_z):
+    """World (point on the part's surface, unit outward direction) where an attached cable leaves `to`."""
+    base, _, part = to.partition('/'); a = by[base]; Ra, ta = _asset_world(a, sup_z)
+    m = _part_mesh_asset(a, part); c = (m.bounds[0] + m.bounds[1]) / 2
+    ex = a.get('cable_exit') if a['type'] == 'object' else None
+    if ex and ex.get('part', part) == part:
+        T = objasset.posed_tf(a, part, {q['name']: objasset.part_mesh(q) for q in a['parts']})
+        pt = (T @ np.r_[ex['origin'], 1])[:3]; d = np.asarray(ex['axis'], float)
+    else:
+        if a['type'] == 'object' and a.get('mate'): d = -objasset.mate(a)[1]                      # back of a connector
+        else:
+            d = Ra.inv().apply(np.asarray(toward_world, float) - ta) - c; d[2] = 0.0              # face toward the cable
+        d = d / np.linalg.norm(d)
+        pt = c + d * float(((m.vertices - c) @ d).max())
+    d = d / np.linalg.norm(d)
+    return Ra.apply(pt) + ta, Ra.apply(d)
+
+
+def _snap_cable(cab, by, sup_z, report):
+    """Rewrite an attached cable's centreline (world) so each attached end starts at its part's cable exit."""
+    r = float(cab.get('radius', 0.0018)); res = float(cab.get('res', 0.01))
+    Rc, tc = _asset_world(cab, sup_z); pts = Rc.apply(cable.centerline(cab)) + tc
+    table = sup_z + r + 0.0005
+    for at in cab.get('attach', []):
+        end = at.get('end', 'end'); seq = pts[::-1] if end == 'end' else pts
+        E, d = _cable_exit(by, at['to'], seq[0], sup_z)
+        gap = float(np.linalg.norm((seq[0] - E)[:2]))
+        if gap > 0.05:
+            raise ValueError(f"cable {cab['name']!r}: its {end} is {gap * 100:.1f} cm (horizontally) from where it leaves "
+                             f"{at['to']!r}; trace the path so that end finishes next to the part")
+        E = E + d * r                                                     # node one radius out: the cord's surface meets the face
+        dh = np.array([d[0], d[1], 0.0]); dh = dh / np.linalg.norm(dh) if np.linalg.norm(dh) > 0.3 else d
+        lead = max(0.008, 4 * r); L1 = E + dh * lead
+        hd = np.linalg.norm(seq[:, :2] - E[:2], axis=1); i = int(np.argmax(hd > lead + 0.004)) if (hd > lead + 0.004).any() else len(seq)
+        new = np.vstack([E, L1, seq[i:]])
+        s_h = np.r_[0, np.cumsum(np.linalg.norm(np.diff(new[:, :2], axis=0), axis=1))]
+        S = 0.03; ramp = np.clip((s_h - lead) / S, 0, 1)                   # straight lead, then ease down to the support
+        z_end = np.maximum(new[:, 2], table)
+        new[:, 2] = np.where(s_h <= lead, E[2], E[2] + (z_end - E[2]) * (1 - np.cos(np.pi * ramp)) / 2)
+        report.append({'cable': cab['name'], 'end': end, 'to': at['to'], 'gap_before_mm': round(gap * 1000, 1),
+                       'height_before_mm': round(float((seq[0][2] - E[2]) * 1000), 1), 'exit': np.round(E, 4).tolist(), 'direction': np.round(d, 3).tolist()})
+        pts = new[::-1] if end == 'end' else new
+    s_ = np.r_[0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))]
+    n = max(2, int(math.ceil(s_[-1] / res)) + 1); sq = np.linspace(0, s_[-1], n)
+    pts = np.c_[[np.interp(sq, s_, pts[:, k]) for k in range(3)]].T
+    loc = Rc.inv().apply(pts - tc)
+    return dict(cab, shape='path', path=np.round(loc, 6).tolist())
+
+
+def _spawn_overlaps(assets, sup_z, tol=0.0005):
+    """Rigid parts of different assets overlapping at spawn (an inserted connector may be a press fit, up to 0.3 mm),
+    and cable centreline nodes inside a rigid part. Returns problem strings."""
+    from .penetration import winding, dist_to_mesh
+    by = {a['name']: a for a in assets}; solids = []
+    for a in assets:
+        if a['type'] not in ('object', 'rigid_box'): continue
+        Ra, ta = _asset_world(a, sup_z)
+        names = [p['name'] for p in a['parts']] if a['type'] == 'object' else ['']
+        M = objasset.posed(a) if a['type'] == 'object' else {'': _part_mesh_asset(a, '')}
+        for n in names:
+            m = M[n].copy(); T = np.eye(4); T[:3, :3] = Ra.as_matrix(); T[:3, 3] = ta; m.apply_transform(T)
+            solids.append((a['name'], f"{a['name']}/{n}" if n else a['name'], m))
+    probs = []
+    def depth(X, Y):
+        lo, hi = Y.bounds[0] - tol, Y.bounds[1] + tol
+        pts = np.vstack([X.vertices, X.sample(300, seed=0)]); pts = pts[np.all((pts > lo) & (pts < hi), 1)]
+        if not len(pts): return 0.0
+        ins = np.abs(winding(pts, Y.vertices, Y.faces)) > 0.5
+        return float(dist_to_mesh(pts[ins], Y.vertices, Y.faces).max()) if ins.any() else 0.0
+    for i in range(len(solids)):
+        for j in range(i + 1, len(solids)):
+            (a1, n1, m1), (a2, n2, m2) = solids[i], solids[j]
+            if a1 == a2: continue
+            pair = {a1, a2}; fit = any(((by[x].get('pose') or {}).get('inserted_into') or '').split('/')[0] in pair for x in pair)
+            d = max(depth(m1, m2), depth(m2, m1))
+            if d > (0.0003 + tol if fit else tol): probs.append(f"{n1} and {n2} overlap by {d * 1000:.1f} mm at spawn")
+    for a in assets:
+        if a['type'] != 'cable': continue
+        Rc, tc = _asset_world(a, sup_z); c = Rc.apply(cable.centerline(a)) + tc; r = float(a.get('radius', 0.0018))
+        for _, n, m in solids:
+            lo, hi = m.bounds[0] - r, m.bounds[1] + r; sel = np.all((c > lo) & (c < hi), 1)
+            if not sel.any(): continue
+            ins = np.abs(winding(c[sel], m.vertices, m.faces)) > 0.5
+            if ins.any(): probs.append(f"cable {a['name']!r}: {int(ins.sum())} centreline nodes inside {n} at spawn")
+    return probs
+
+
 def _build_multi(spec: dict, out: Path):
     """Several assets in ONE spawned prefab. The tuner applies every prefabOverride to every spawned prefab (and
     cannot reach into nested prefab references when spawning a task), so all assets' actors are merged into
@@ -310,6 +409,17 @@ def _build_multi(spec: dict, out: Path):
         raise ValueError(f"every asset needs a unique 'name' without '/', '.', '[' or ']': got {names}")
     sup_z = spec.get('support', {}).get('z', 0.0)
     _resolve_inserts(assets, sup_z)
+    by = {a['name']: a for a in assets}; attach_report = []
+    for k, a in enumerate(assets):   # attached cable ends start where the cord leaves its part (no gap, right height)
+        if a['type'] == 'cable' and a.get('attach'):
+            for at in a['attach']:
+                base, _, part = (at.get('to') or '').partition('/')
+                if base not in by or (by[base]['type'] == 'object' and part not in [q['name'] for q in by[base]['parts']]) \
+                        or by[base]['type'] not in ('object', 'rigid_box'):
+                    raise ValueError(f"asset {a['name']!r}: attach.to must be a rigid_box asset or '<object>/<part>', got {at.get('to')!r}")
+            assets[k] = by[a['name']] = _snap_cable(a, by, sup_z, attach_report)
+    overlaps = _spawn_overlaps(assets, sup_z)
+    if overlaps: raise ValueError('assets overlap at spawn:\n' + '\n'.join(overlaps))
     actors, constraints, overrides, tunables, probes, info = {}, {}, [], {}, [], {}
     for a in assets:
         n = a['name']; _check_asset(a, f'asset {n!r}')
@@ -318,7 +428,10 @@ def _build_multi(spec: dict, out: Path):
         sub = {'asset': {k: v for k, v in a.items() if k not in ('name', 'pose', 'material') and (k != 'contact' or a['type'] in RIGID_TYPES)},
                'material': a.get('material', spec.get('material', {})), 'contact': a.get('contact', spec.get('contact', {}))}
         d = out / 'obj' / n; d.mkdir(parents=True)
-        r = BUILDERS[a['type']](sub, d)
+        try:
+            r = BUILDERS[a['type']](sub, d)
+        except ValueError as e:
+            raise ValueError(f'asset {n!r}: {e}') from None
         json.dump(r.get('info', {}), open(d / 'info.json', 'w'), indent=1)
         pz = a['pose'].get('z', sup_z + a['pose'].get('gap', 0.002))
         pt, pr = np.array(list(a['pose']['xy']) + [pz], float), R.from_euler('z', a['pose'].get('yaw', 0.0))
@@ -366,13 +479,23 @@ def _build_multi(spec: dict, out: Path):
         constraints.setdefault(kind, []).extend(lst)
     prefab = {'_comment': f'{len(assets)} assets ({", ".join(names)}) generated by droid2superdex.', 'actors': actors}
     if constraints: prefab['constraints'] = constraints
-    return {'prefab': prefab, 'overrides': overrides, 'tunables': tunables, 'probes': probes, 'info': {'assets': info}}
+    return {'prefab': prefab, 'overrides': overrides, 'tunables': tunables, 'probes': probes,
+            'info': {'assets': info, **({'attachments': attach_report} if attach_report else {})}}
 
 
 def build(ws: Workspace, spec: dict) -> Path:
     """Write the scene for `spec` into <episode>/sim/v_<name>/ and return that path."""
     out = ws.path('sim', f'v_{spec["name"]}')
-    if out.exists(): shutil.rmtree(out)
+    if out.exists():
+        # an open file on NFS (the viewer, a probe) leaves .nfs placeholders that make rmtree fail with 'busy' /
+        # 'not empty': move the old scene aside instead; the stale copy is removed on a later build
+        old = out.with_name(f'.old_{out.name}_{int(time.time())}')
+        try:
+            shutil.rmtree(out)
+        except OSError:
+            out.rename(old)
+    for stale in out.parent.glob('.old_v_*'):
+        shutil.rmtree(stale, ignore_errors=True)
     (out / 'obj').mkdir(parents=True)
     json.dump(spec, open(out / 'spec.json', 'w'), indent=1)
     base = support(spec, out); json.dump(base, open(out / 'base.mochi_scene', 'w'), indent=1)
@@ -414,7 +537,14 @@ def build(ws: Workspace, spec: dict) -> Path:
     t = replay_tuner(ws, out, spec, a['overrides'], a.get('probes', []))
     json.dump(t, open(out / 'replay.superdex_tuner', 'w'), indent=1)
     json.dump(a['tunables'], open(out / 'tunables.json', 'w'), indent=1)
-    if not none: check_with_tuner(out)
+    if not none:
+        check_with_tuner(out)
+        if multi: json.dump(spec, open(out / 'spec_resolved.json', 'w'), indent=1)   # inserts posed, cables snapped
+        from . import preview
+        pv = preview.scene_previews(spec, out)
+        if pv:
+            info = json.loads((out / 'obj/info.json').read_text()); info['previews'] = pv
+            json.dump(info, open(out / 'obj/info.json', 'w'), indent=1)
     return out
 
 
