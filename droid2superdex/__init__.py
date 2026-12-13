@@ -32,5 +32,8 @@ def _gl_platform():
 # Must be set before pyrender / PyOpenGL are imported anywhere in the process. A value chosen here is marked, so a child
 # process (a Slurm job inherits the submitting environment, e.g. 'egl' from a GPU host) chooses again for its own node;
 # a PYOPENGL_PLATFORM the user set by hand is kept.
-if 'PYOPENGL_PLATFORM' not in os.environ or os.environ.get('D2S_GL_AUTO') == '1':
+_GPU_VARS = ('SLURM_JOB_GPUS', 'SLURM_STEP_GPUS', 'CUDA_VISIBLE_DEVICES', 'GPU_DEVICE_ORDINAL')
+_gpuless_job = bool(os.environ.get('SLURM_JOB_ID')) and not any(os.environ.get(v) for v in _GPU_VARS)
+if ('PYOPENGL_PLATFORM' not in os.environ or os.environ.get('D2S_GL_AUTO') == '1'
+        or (_gpuless_job and os.environ.get('PYOPENGL_PLATFORM') == 'egl')):   # e.g. submitted by an older process
     os.environ['PYOPENGL_PLATFORM'] = _gl_platform(); os.environ['D2S_GL_AUTO'] = '1'
