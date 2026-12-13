@@ -29,5 +29,8 @@ def _gl_platform():
     return 'egl'
 
 
-# Must be set before pyrender / PyOpenGL are imported anywhere in the process.
-os.environ.setdefault('PYOPENGL_PLATFORM', _gl_platform())
+# Must be set before pyrender / PyOpenGL are imported anywhere in the process. A value chosen here is marked, so a child
+# process (a Slurm job inherits the submitting environment, e.g. 'egl' from a GPU host) chooses again for its own node;
+# a PYOPENGL_PLATFORM the user set by hand is kept.
+if 'PYOPENGL_PLATFORM' not in os.environ or os.environ.get('D2S_GL_AUTO') == '1':
+    os.environ['PYOPENGL_PLATFORM'] = _gl_platform(); os.environ['D2S_GL_AUTO'] = '1'
